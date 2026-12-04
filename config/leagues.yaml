@@ -1,0 +1,116 @@
+# Ligas do BraScout (Top 10 Global Football Rankings + Eredivisie + Brasileirão Série B)
+# Fonte oficial de força: Global Football Rankings (GFR)
+# https://globalfootballrankings.com/rankings/leagues/men
+
+gfr_source_url: "https://globalfootballrankings.com/rankings/leagues/men"
+default_reference_league: "BRA_1"
+default_alpha: 0.35
+
+leagues:
+  ENG_1:
+    name: "Premier League"
+    country: "Inglaterra"
+    region: "Europa"
+    gfr_slug: "england/premier-league"
+    gfr_match_names: ["Premier League"]
+    gfr_rank_fallback: 1
+    gfr_rating_fallback: 91.0
+
+  GER_1:
+    name: "Bundesliga"
+    country: "Alemanha"
+    region: "Europa"
+    gfr_slug: "germany/bundesliga"
+    gfr_match_names: ["Bundesliga"]
+    gfr_rank_fallback: 2
+    gfr_rating_fallback: 86.2
+
+  ESP_1:
+    name: "LaLiga"
+    country: "Espanha"
+    region: "Europa"
+    gfr_slug: "spain/laliga"
+    gfr_match_names: ["LaLiga", "La Liga"]
+    gfr_rank_fallback: 3
+    gfr_rating_fallback: 86.1
+
+  ITA_1:
+    name: "Serie A (Itália)"
+    country: "Itália"
+    region: "Europa"
+    gfr_slug: "italy/serie-a"
+    gfr_match_names: ["Serie A"]
+    gfr_rank_fallback: 4
+    gfr_rating_fallback: 85.4
+
+  FRA_1:
+    name: "Ligue 1"
+    country: "França"
+    region: "Europa"
+    gfr_slug: "france/ligue-1"
+    gfr_match_names: ["Ligue 1"]
+    gfr_rank_fallback: 5
+    gfr_rating_fallback: 85.0
+
+  BRA_1:
+    name: "Brasileirão Série A"
+    country: "Brasil"
+    region: "América do Sul"
+    gfr_slug: "brazil/serie-a"
+    gfr_match_names: ["Brasileirão", "Brazil Serie A"]
+    gfr_rank_fallback: 6
+    gfr_rating_fallback: 84.0
+
+  BEL_1:
+    name: "Pro League"
+    country: "Bélgica"
+    region: "Europa"
+    gfr_slug: "belgium/pro-league"
+    gfr_match_names: ["Pro League"]
+    gfr_rank_fallback: 7
+    gfr_rating_fallback: 82.8
+
+  POR_1:
+    name: "Liga Portugal"
+    country: "Portugal"
+    region: "Europa"
+    gfr_slug: "portugal/liga-portugal"
+    gfr_match_names: ["Liga Portugal", "Primeira Liga"]
+    gfr_rank_fallback: 8
+    gfr_rating_fallback: 81.8
+
+  ARG_1:
+    name: "Liga Profesional Argentina"
+    country: "Argentina"
+    region: "América do Sul"
+    gfr_slug: "argentina/liga-profesional"
+    gfr_match_names: ["Liga Profesional"]
+    gfr_rank_fallback: 9
+    gfr_rating_fallback: 81.6
+
+  ENG_2:
+    name: "Championship"
+    country: "Inglaterra"
+    region: "Europa"
+    gfr_slug: "england/championship"
+    gfr_match_names: ["Championship"]
+    gfr_rank_fallback: 10
+    gfr_rating_fallback: 81.1
+
+  NED_1:
+    name: "Eredivisie"
+    country: "Holanda"
+    region: "Europa"
+    gfr_slug: "netherlands/eredivisie"
+    gfr_match_names: ["Eredivisie"]
+    gfr_rank_fallback: 11
+    gfr_rating_fallback: 80.5
+
+  BRA_2:
+    name: "Brasileirão Série B"
+    country: "Brasil"
+    region: "América do Sul"
+    gfr_slug: "brazil/serie-b"
+    gfr_match_names: ["Brazil Serie B"]
+    gfr_rank_fallback: 67
+    gfr_rating_fallback: 72.4

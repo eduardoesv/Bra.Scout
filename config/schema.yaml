@@ -1,0 +1,102 @@
+# Dicionário central de atributos do jogador (8 categorias oficiais do Vascout)
+# Cada métrica define: label (PT-BR), tipo, higher_is_better e scale_with_gfr (se sofre nivelamento por liga)
+
+categories:
+  dados:
+    label: "DADOS"
+    fields:
+      nome: {label: "Nome", type: "text"}
+      nacionalidade: {label: "Nacionalidade", type: "text"}
+      idade: {label: "Idade", type: "int"}
+      pe_dominante: {label: "Pé dominante", type: "text"}
+      altura_cm: {label: "Altura", type: "int", unit: "cm"}
+      posicao: {label: "Posição", type: "text"}
+      clube: {label: "Clube", type: "text"}
+      fim_contrato: {label: "Data de fim de Contrato", type: "date"}
+      valor_mercado_eur: {label: "Valor", type: "currency", unit: "€"}
+
+  partidas:
+    label: "PARTIDAS"
+    fields:
+      jogos: {label: "Jogos", type: "int", higher_is_better: true, scale_with_gfr: false}
+      jogos_titular: {label: "Jogos como titular", type: "int", higher_is_better: true, scale_with_gfr: false}
+      minutos_por_jogo: {label: "Minutos por jogo", type: "float", higher_is_better: true, scale_with_gfr: false}
+      minutos_totais: {label: "Total de minutos jogados", type: "int", higher_is_better: true, scale_with_gfr: false}
+
+  corrida:
+    label: "DESEMPENHO DE CORRIDA (por 90)"
+    fields:
+      distancia_percorrida_90: {label: "Distância percorrida", type: "float", unit: "km", higher_is_better: true, scale_with_gfr: false}
+      sprints_90: {label: "Número de sprints", type: "float", higher_is_better: true, scale_with_gfr: false}
+      velocidade_maxima_kmh: {label: "Velocidade máxima", type: "float", unit: "km/h", higher_is_better: true, scale_with_gfr: false}
+
+  atacando:
+    label: "ATACANDO"
+    fields:
+      gols: {label: "Gols", type: "int", higher_is_better: true, scale_with_gfr: true}
+      xg: {label: "Gols esperados (xG)", type: "float", higher_is_better: true, scale_with_gfr: true}
+      frequencia_gols_min: {label: "Frequência de gols (em minutos)", type: "float", unit: "min", higher_is_better: false, scale_with_gfr: false}
+      gols_por_jogo: {label: "Gols por partida", type: "float", higher_is_better: true, scale_with_gfr: true}
+      finalizacoes: {label: "Finalizações", type: "int", higher_is_better: true, scale_with_gfr: true}
+      chutes_certos_por_jogo: {label: "Chutes certos por jogo", type: "float", higher_is_better: true, scale_with_gfr: true}
+      grandes_chances_perdidas: {label: "Grandes chances perdidas", type: "int", higher_is_better: false, scale_with_gfr: false}
+      conversao_gols_pct: {label: "Conversão de gols", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      gols_falta: {label: "Gols de falta", type: "int", higher_is_better: true, scale_with_gfr: false}
+      eficacia_gols_falta_pct: {label: "Eficácia de gols de falta", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      gols_dentro_area: {label: "Gols de dentro da área", type: "int", higher_is_better: true, scale_with_gfr: true}
+      gols_fora_area: {label: "Gols de fora da área", type: "int", higher_is_better: true, scale_with_gfr: true}
+      gols_cabeca: {label: "Gols de cabeça", type: "int", higher_is_better: true, scale_with_gfr: true}
+      gols_perna_esquerda: {label: "Gols com a perna esquerda", type: "int", higher_is_better: true, scale_with_gfr: true}
+      gols_perna_direita: {label: "Gols com a perna direita", type: "int", higher_is_better: true, scale_with_gfr: true}
+      penaltis_sofridos: {label: "Pênalti sofrido", type: "int", higher_is_better: true, scale_with_gfr: false}
+
+  passe:
+    label: "PASSE"
+    fields:
+      assistencias: {label: "Assistências", type: "int", higher_is_better: true, scale_with_gfr: true}
+      xa: {label: "Assistências Esperadas (xA)", type: "float", higher_is_better: true, scale_with_gfr: true}
+      acoes_com_bola: {label: "Ações com a bola", type: "float", higher_is_better: true, scale_with_gfr: true}
+      grandes_chances_criadas: {label: "Grandes chances criadas", type: "int", higher_is_better: true, scale_with_gfr: true}
+      passes_decisivos: {label: "Passes decisivos", type: "float", higher_is_better: true, scale_with_gfr: true}
+      passes_certos_pct: {label: "Passes certos", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      passes_proprio_campo_pct: {label: "Passes no próprio campo", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      passes_terco_final_pct: {label: "Passes certos no terço final", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      bolas_longas_certas_pct: {label: "Bolas longas (certos)", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      passes_tensos_certos: {label: "Passes tensos certos", type: "float", higher_is_better: true, scale_with_gfr: true}
+      cruzamentos_certos_pct: {label: "Cruzamentos certos", type: "pct", higher_is_better: true, scale_with_gfr: false}
+
+  defendendo:
+    label: "DEFENDENDO"
+    fields:
+      jogos_sem_sofrer_gols: {label: "Jogos sem sofrer gols", type: "int", higher_is_better: true, scale_with_gfr: false}
+      interceptacoes: {label: "Interceptações", type: "float", higher_is_better: true, scale_with_gfr: true}
+      desarmes_por_jogo: {label: "Desarmes por jogo", type: "float", higher_is_better: true, scale_with_gfr: true}
+      bolas_recuperadas_ataque: {label: "Bolas recuperadas no ataque", type: "float", higher_is_better: true, scale_with_gfr: true}
+      bolas_recuperadas_por_jogo: {label: "Bolas recuperadas por jogo", type: "float", higher_is_better: true, scale_with_gfr: true}
+      driblado_por_jogo: {label: "Driblado por jogo", type: "float", higher_is_better: false, scale_with_gfr: false}
+      cortes_por_jogo: {label: "Cortes por jogo", type: "float", higher_is_better: true, scale_with_gfr: true}
+      chutes_bloqueados_por_jogo: {label: "Chutes bloqueados por jogo", type: "float", higher_is_better: true, scale_with_gfr: true}
+      erros_finalizacao: {label: "Erros que levaram à finalização", type: "int", higher_is_better: false, scale_with_gfr: false}
+      erros_gol: {label: "Erros que levaram ao gol", type: "int", higher_is_better: false, scale_with_gfr: false}
+      penaltis_cometidos: {label: "Pênaltis cometidos", type: "int", higher_is_better: false, scale_with_gfr: false}
+      defesas_pct: {label: "Defesas (%)", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      gols_sofridos: {label: "Gols sofridos", type: "int", higher_is_better: false, scale_with_gfr: false}
+
+  outros:
+    label: "OUTROS (por partida)"
+    fields:
+      dribles_certos_jogo: {label: "Dribles certos", type: "float", higher_is_better: true, scale_with_gfr: true}
+      disputas_vencidas_pct: {label: "Disputas de bola vencidas", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      duelos_chao_ganhos_pct: {label: "Duelos ganhos pelo chão", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      duelos_aereos_ganhos_pct: {label: "Duelos aéreos ganhos", type: "pct", higher_is_better: true, scale_with_gfr: false}
+      perda_posse_jogo: {label: "Perda da posse de bola", type: "float", higher_is_better: false, scale_with_gfr: false}
+      faltas_por_jogo: {label: "Faltas por jogo", type: "float", higher_is_better: false, scale_with_gfr: false}
+      faltas_sofridas_jogo: {label: "Faltas sofridas", type: "float", higher_is_better: true, scale_with_gfr: true}
+      impedimentos_jogo: {label: "Impedimentos", type: "float", higher_is_better: false, scale_with_gfr: false}
+
+  cartoes:
+    label: "CARTÕES"
+    fields:
+      cartoes_amarelos: {label: "Amarelo", type: "int", higher_is_better: false, scale_with_gfr: false}
+      cartoes_vermelhos_2am: {label: "Vermelho (2 amarelos)", type: "int", higher_is_better: false, scale_with_gfr: false}
+      cartoes_vermelhos: {label: "Vermelho", type: "int", higher_is_better: false, scale_with_gfr: false}

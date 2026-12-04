@@ -1,0 +1,89 @@
+# Configuração das 7 posições do Vascout:
+# - eixos do radar (5 blocos)
+# - pesos para cálculo da Nota Geral (somam 1.0)
+# - colunas de destaque na Planilha e KPIs agregados
+
+positions:
+  GL:
+    name: "Goleiros"
+    singular: "Goleiro"
+    radar_axes:
+      - {key: "defesas", label: "Defesas", metric: "defesas_pct", weight: 0.30, higher_is_better: true}
+      - {key: "jogo_aereo", label: "Jogo Aéreo", metric: "duelos_aereos_ganhos_pct", weight: 0.20, higher_is_better: true}
+      - {key: "distribuicao", label: "Distribuição", metric: "bolas_longas_certas_pct", weight: 0.20, higher_is_better: true}
+      - {key: "seguranca", label: "Segurança", metric: "gols_sofridos", weight: 0.15, higher_is_better: false}
+      - {key: "reposicao", label: "Reposição", metric: "passes_certos_pct", weight: 0.15, higher_is_better: true}
+    table_highlights: ["defesas_pct", "jogos_sem_sofrer_gols", "duelos_aereos_ganhos_pct", "bolas_longas_certas_pct", "gols_sofridos"]
+    kpi_metrics: ["defesas_pct", "jogos_sem_sofrer_gols", "gols_sofridos"]
+
+  ZG:
+    name: "Zagueiros"
+    singular: "Zagueiro"
+    radar_axes:
+      - {key: "duelos_def", label: "Duelos Defensivos", metric: "desarmes_por_jogo", weight: 0.25, higher_is_better: true}
+      - {key: "jogo_aereo", label: "Jogo Aéreo", metric: "duelos_aereos_ganhos_pct", weight: 0.25, higher_is_better: true}
+      - {key: "leitura", label: "Interceptações", metric: "interceptacoes", weight: 0.20, higher_is_better: true}
+      - {key: "construcao", label: "Construção", metric: "passes_certos_pct", weight: 0.15, higher_is_better: true}
+      - {key: "cortes", label: "Cortes", metric: "cortes_por_jogo", weight: 0.15, higher_is_better: true}
+    table_highlights: ["duelos_aereos_ganhos_pct", "desarmes_por_jogo", "interceptacoes", "cortes_por_jogo", "passes_certos_pct"]
+    kpi_metrics: ["duelos_aereos_ganhos_pct", "interceptacoes", "cortes_por_jogo"]
+
+  LT:
+    name: "Laterais"
+    singular: "Lateral"
+    radar_axes:
+      - {key: "apoio", label: "Apoio Ofensivo", metric: "cruzamentos_certos_pct", weight: 0.22, higher_is_better: true}
+      - {key: "criacao", label: "Criação (xA)", metric: "xa_90", weight: 0.20, higher_is_better: true}
+      - {key: "desarmes", label: "Desarmes", metric: "desarmes_por_jogo", weight: 0.22, higher_is_better: true}
+      - {key: "recuperacao", label: "Recuperações", metric: "bolas_recuperadas_por_jogo", weight: 0.18, higher_is_better: true}
+      - {key: "duelos", label: "Duelos Chão", metric: "duelos_chao_ganhos_pct", weight: 0.18, higher_is_better: true}
+    table_highlights: ["xa_90", "cruzamentos_certos_pct", "desarmes_por_jogo", "bolas_recuperadas_por_jogo", "duelos_chao_ganhos_pct"]
+    kpi_metrics: ["cruzamentos_certos_pct", "desarmes_por_jogo", "bolas_recuperadas_por_jogo"]
+
+  VOL:
+    name: "Volantes"
+    singular: "Volante"
+    radar_axes:
+      - {key: "desarmes", label: "Desarmes", metric: "desarmes_por_jogo", weight: 0.25, higher_is_better: true}
+      - {key: "interceptacoes", label: "Interceptações", metric: "interceptacoes", weight: 0.22, higher_is_better: true}
+      - {key: "passe", label: "Passe Seguro", metric: "passes_certos_pct", weight: 0.20, higher_is_better: true}
+      - {key: "recuperacao", label: "Recuperações", metric: "bolas_recuperadas_por_jogo", weight: 0.18, higher_is_better: true}
+      - {key: "duelos", label: "Disputas", metric: "disputas_vencidas_pct", weight: 0.15, higher_is_better: true}
+    table_highlights: ["desarmes_por_jogo", "interceptacoes", "passes_certos_pct", "bolas_recuperadas_por_jogo", "disputas_vencidas_pct"]
+    kpi_metrics: ["desarmes_por_jogo", "interceptacoes", "passes_certos_pct"]
+
+  MEI:
+    name: "Meias"
+    singular: "Meia"
+    radar_axes:
+      - {key: "criacao", label: "Criação (xA)", metric: "xa_90", weight: 0.26, higher_is_better: true}
+      - {key: "decisivos", label: "Passes Decisivos", metric: "passes_decisivos", weight: 0.24, higher_is_better: true}
+      - {key: "terco_final", label: "Terço Final", metric: "passes_terco_final_pct", weight: 0.18, higher_is_better: true}
+      - {key: "chegada", label: "Chegada (xG)", metric: "xg_90", weight: 0.16, higher_is_better: true}
+      - {key: "drible", label: "Dribles", metric: "dribles_certos_jogo", weight: 0.16, higher_is_better: true}
+    table_highlights: ["xa_90", "passes_decisivos", "grandes_chances_criadas", "passes_terco_final_pct", "xg_90"]
+    kpi_metrics: ["xa_90", "passes_decisivos", "passes_terco_final_pct"]
+
+  PT:
+    name: "Pontas"
+    singular: "Ponta"
+    radar_axes:
+      - {key: "drible", label: "Drible 1v1", metric: "dribles_certos_jogo", weight: 0.24, higher_is_better: true}
+      - {key: "criacao", label: "Criação (xA)", metric: "xa_90", weight: 0.22, higher_is_better: true}
+      - {key: "finalizacao", label: "Gols/90", metric: "gols_90", weight: 0.22, higher_is_better: true}
+      - {key: "xg", label: "xG/90", metric: "xg_90", weight: 0.18, higher_is_better: true}
+      - {key: "decisivos", label: "Passes Decisivos", metric: "passes_decisivos", weight: 0.14, higher_is_better: true}
+    table_highlights: ["gols_90", "xg_90", "xa_90", "dribles_certos_jogo", "passes_decisivos"]
+    kpi_metrics: ["gols_90", "xa_90", "dribles_certos_jogo"]
+
+  CT:
+    name: "Centroavantes"
+    singular: "Centroavante"
+    radar_axes:
+      - {key: "gols", label: "Gols/90", metric: "gols_90", weight: 0.28, higher_is_better: true}
+      - {key: "xg", label: "xG/90", metric: "xg_90", weight: 0.24, higher_is_better: true}
+      - {key: "finalizacoes", label: "Finalizações/90", metric: "finalizacoes_90", weight: 0.18, higher_is_better: true}
+      - {key: "aereo", label: "Duelos Aéreos (%)", metric: "duelos_aereos_ganhos_pct", weight: 0.15, higher_is_better: true}
+      - {key: "participacao", label: "Participações/90", metric: "participacoes_gols_90", weight: 0.15, higher_is_better: true}
+    table_highlights: ["gols_90", "xg_90", "finalizacoes_90", "duelos_aereos_ganhos_pct", "conversao_gols_pct"]
+    kpi_metrics: ["gols_90", "xg_90", "duelos_aereos_ganhos_pct"]
