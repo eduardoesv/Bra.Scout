@@ -1153,3 +1153,222 @@ body {
     border-color: var(--brand-green);
     color: #ffffff;
 }
+
+/* ==========================================================================
+   DRAG & DROP DO PLANEJADOR + CAMPO TÁTICO RETRÁTIL
+   ========================================================================== */
+
+.planner-player-row[draggable="true"] {
+    cursor: grab;
+}
+
+.planner-player-row[draggable="true"]:active {
+    cursor: grabbing;
+}
+
+.planner-pos-section.drag-over {
+    border: 2px dashed var(--brand-green) !important;
+    background: #eefaf2 !important;
+}
+
+.planner-split-layout {
+    display: grid;
+    grid-template-columns: 1fr 440px;
+    gap: 18px;
+    align-items: start;
+}
+
+.tactical-pitch-panel {
+    background: #0b1812;
+    color: #f8fafc;
+    border: 1px solid #1e3b2c;
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    box-shadow: 0 10px 28px rgba(7, 20, 14, 0.22);
+    position: sticky;
+    top: 76px;
+}
+
+.pitch-field {
+    position: relative;
+    width: 100%;
+    height: 510px;
+    border-radius: 12px;
+    background:
+        repeating-linear-gradient(
+            180deg,
+            #0f3822 0px,
+            #0f3822 42px,
+            #124228 42px,
+            #124228 84px
+        );
+    border: 2px solid rgba(255, 255, 255, 0.28);
+    overflow: hidden;
+    margin: 12px 0;
+}
+
+.pitch-midline {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: 1.5px;
+    background: rgba(255, 255, 255, 0.22);
+}
+
+.pitch-center-circle {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 84px;
+    height: 84px;
+    transform: translate(-50%, -50%);
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+    border-radius: 50%;
+}
+
+.pitch-box-top {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 54%;
+    height: 15%;
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+    border-top: none;
+}
+
+.pitch-box-bottom {
+    position: absolute;
+    bottom: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 54%;
+    height: 15%;
+    border: 1.5px solid rgba(255, 255, 255, 0.22);
+    border-bottom: none;
+}
+
+.pitch-slot-node {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: transparent;
+    border: none;
+    padding: 2px;
+    cursor: pointer;
+    z-index: 5;
+    width: 92px;
+}
+
+.pitch-starter-circle {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 2px solid var(--brand-gold);
+    background: #0c1d15;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+    transition: transform 0.14s ease;
+}
+
+.pitch-slot-node:hover .pitch-starter-circle,
+.pitch-slot-node.selected .pitch-starter-circle {
+    transform: scale(1.08);
+    border-color: #00e65c;
+    box-shadow: 0 0 14px rgba(0, 230, 92, 0.55);
+}
+
+.pitch-starter-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.pitch-starter-name {
+    margin-top: 3px;
+    background: rgba(7, 20, 14, 0.9);
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 2px 6px;
+    border-radius: 5px;
+    max-width: 90px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.pitch-backup-name {
+    margin-top: 2px;
+    background: rgba(7, 20, 14, 0.72);
+    color: #cbd5e1;
+    font-size: 9px;
+    font-weight: 600;
+    padding: 1px 5px;
+    border-radius: 4px;
+    max-width: 86px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.formation-pill {
+    border: 1px solid #264836;
+    background: #132a1e;
+    color: #d1ddd5;
+    border-radius: 7px;
+    padding: 5px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.formation-pill.active {
+    background: var(--brand-green);
+    border-color: var(--brand-green);
+    color: #ffffff;
+}
+
+@media (max-width: 1320px) {
+    .planner-split-layout {
+        grid-template-columns: 1fr;
+    }
+    .tactical-pitch-panel {
+        position: static;
+    }
+}
+
+/* ---------- BOTÃO LATERAL FIXO DO CAMPO TÁTICO (90° GRAMADO) ---------- */
+.pitch-edge-toggle {
+    transition: padding-right 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+}
+
+.pitch-edge-toggle:hover {
+    padding-right: 14px !important;
+    filter: brightness(1.12);
+    box-shadow: -6px 6px 24px rgba(0, 151, 57, 0.55) !important;
+}
+
+.pitch-checkbox-wrap,
+.pitch-checkbox-wrap label,
+.pitch-checkbox-wrap span,
+.pitch-checkbox-wrap div {
+    color: #f8fafc !important;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.pitch-checkbox-wrap input[type="checkbox"] {
+    accent-color: #00c44f;
+    cursor: pointer;
+}

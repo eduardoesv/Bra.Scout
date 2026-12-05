@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -16,12 +17,14 @@ from db.database import Database
 from etl.apifootball_collector import sync_apifootball_league
 from etl.csv_importer import import_players_from_csv
 from etl.daily_sync import start_daily_sync_background_thread
+from etl.espn_collector import fetch_club_last_5_all_competitions
 from etl.league_rankings import sync_league_rankings
 from etl.pipeline import run_initial_pipeline
 from etl.transfermarkt_enrichment import (
     enrich_from_transfermarkt_csv,
     sync_transfermarkt_from_kaggle,
 )
+from ui.components.tactical_pitch import auto_fill_lineup
 from ui.pages.analises import render_analises_view
 from ui.pages.base_dados import render_base_dados_view
 from ui.pages.clubes import (
@@ -128,11 +131,19 @@ def build_layout() -> html.Div:
             dcc.Store(id="store-club-subtab", data="overview"),
             dcc.Store(id="store-club-home-filters", data={"search": "", "liga": "ALL", "sort": "valor"}),
             dcc.Store(id="store-club-squad-cat", data="resumo"),
+            dcc.Store(id="store-club-show-youth", data=True),
             dcc.Store(id="store-planner-plan-id", data=default_plan["id"]),
             dcc.Store(id="store-planner-version", data=0),
             dcc.Store(id="store-planner-feedback", data=""),
             dcc.Store(id="store-planner-sub-pid", data=None),
             dcc.Store(id="store-planner-sub-filters", data={"max_age": None, "max_val_m": None}),
+            dcc.Store(id="store-planner-add-pos", data=None),
+            dcc.Store(id="store-pitch-open", data=False),
+            dcc.Store(id="store-pitch-formation", data="4-3-3"),
+            dcc.Store(id="store-pitch-lineup", data={}),
+            dcc.Store(id="store-pitch-slot", data="GL"),
+            dcc.Store(id="store-pitch-show-backups", data=True),
+            dcc.Input(id="planner-dnd-bridge", type="text", value="", style={"display": "none"}),
 
             # Stores de Análises
             dcc.Store(id="store-scatter-axes", data={"x": "idade", "y": "nota_ponderada"}),
@@ -642,6 +653,235 @@ def update_club_squad_cat(val: str | None) -> str:
 
 
 @app.callback(
+    Output("store-club-show-youth", "data"),
+    Input("btn-toggle-club-youth", "n_clicks"),
+    State("store-club-show-youth", "data"),
+    prevent_initial_call=True,
+)
+def toggle_club_youth(n_clicks: int, cur_show: bool) -> Any:
+    if n_clicks and n_clicks > 0:
+        return not bool(cur_show)
+    return dash.no_update
+
+
+@app.callback(
+    Output("store-planner-feedback", "data", allow_duplicate=True),
+    Output("store-planner-version", "data", allow_duplicate=True),
+    Input("planner-dnd-bridge", "value"),
+    State("store-planner-plan-id", "data"),
+    State("store-planner-version", "data"),
+    prevent_initial_call=True,
+)
+def handle_planner_drag_drop(raw_val: str | None, plan_id: int, version: int) -> tuple[Any, Any]:
+    if not raw_val:
+        return dash.no_update, dash.no_update
+    try:
+        payload = json.loads(raw_val)
+        pid = str(payload.get("pid") or "")
+        pos = str(payload.get("pos") or "")
+        if pid and pos in POSITIONS_CFG:
+            db.set_squad_plan_custom_pos(plan_id, pid, pos)
+            return f"Jogador movido para {POSITIONS_CFG[pos]['name']} ({pos})!", version + 1
+    except Exception:
+        pass
+    return dash.no_update, dash.no_update
+
+
+@app.callback(
+    Output("store-planner-feedback", "data", allow_duplicate=True),
+    Output("store-planner-version", "data", allow_duplicate=True),
+    Output("store-pitch-lineup", "data", allow_duplicate=True),
+    Input("btn-reset-planner", "n_clicks"),
+    State("store-planner-plan-id", "data"),
+    State("store-planner-version", "data"),
+    prevent_initial_call=True,
+)
+def reset_planner_scenario(n_clicks: int, plan_id: int, version: int) -> tuple[Any, Any, Any]:
+    if not n_clicks or n_clicks <= 0:
+        return dash.no_update, dash.no_update, dash.no_update
+    db.reset_squad_plan(plan_id)
+    return "Planejamento resetado para o elenco original!", version + 1, {}
+
+
+@app.callback(
+    Output("store-pitch-open", "data"),
+    Input("btn-toggle-pitch", "n_clicks"),
+    State("store-pitch-open", "data"),
+    prevent_initial_call=True,
+)
+def toggle_tactical_pitch(n_clicks: int, is_open: bool) -> Any:
+    if n_clicks and n_clicks > 0:
+        return not bool(is_open)
+    return dash.no_update
+
+
+@app.callback(
+    Output("store-pitch-formation", "data"),
+    Output("store-pitch-lineup", "data", allow_duplicate=True),
+    Input({"type": "pitch-formation-btn", "fmt": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def change_pitch_formation(clicks: list[int]) -> tuple[Any, Any]:
+    if not clicks or not any(c and c > 0 for c in clicks):
+        return dash.no_update, dash.no_update
+    trig = ctx.triggered_id
+    if isinstance(trig, dict) and trig.get("type") == "pitch-formation-btn":
+        return str(trig["fmt"]), {}
+    return dash.no_update, dash.no_update
+
+
+@app.callback(
+    Output("store-planner-add-pos", "data"),
+    Output("store-planner-feedback", "data", allow_duplicate=True),
+    Input({"type": "planner-add-blank-card", "pos": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def filter_add_dropdown_by_blank_card(clicks: list[int]) -> tuple[Any, Any]:
+    if not clicks or not any(c and c > 0 for c in clicks):
+        return dash.no_update, dash.no_update
+    trig = ctx.triggered_id
+    if isinstance(trig, dict) and trig.get("type") == "planner-add-blank-card":
+        pos = str(trig["pos"])
+        return pos, f"Busca de reforços filtrada para {POSITIONS_CFG[pos]['name']} ({pos}) — escolha o jogador no topo e clique em '+ Adicionar Alvo'."
+    return dash.no_update, dash.no_update
+
+
+@app.callback(
+    Output("store-pitch-lineup", "data", allow_duplicate=True),
+    Input("btn-pitch-autofill", "n_clicks"),
+    Input("btn-pitch-clear", "n_clicks"),
+    State("store-pitch-lineup", "data"),
+    State("store-pitch-formation", "data"),
+    State("store-planner-club", "data"),
+    State("store-planner-plan-id", "data"),
+    State("season-dd", "value"),
+    State("store-alpha", "data"),
+    State("ref-league-dd", "value"),
+    State("gfr-check-weighted", "value"),
+    State("gfr-check-level", "value"),
+    State("store-db-version", "data"),
+    prevent_initial_call=True,
+)
+def autofill_or_clear_pitch(
+    auto_clicks: int,
+    clear_clicks: int,
+    cur_lineup: dict[str, list[str]] | None,
+    formation: str,
+    club: str | None,
+    plan_id: int,
+    temporada: str,
+    alpha_val: float,
+    ref_liga_id: str,
+    w_chk: list[str] | None,
+    lvl_chk: list[str] | None,
+    db_ver: int,
+) -> Any:
+    trig = ctx.triggered_id
+    if trig == "btn-pitch-clear" and clear_clicks and clear_clicks > 0:
+        try:
+            db.save_squad_plan_lineup(plan_id, formation or "4-3-3", "{}")
+        except Exception:
+            pass
+        return {}
+
+    if trig == "btn-pitch-autofill" and auto_clicks and auto_clicks > 0 and club:
+        use_w = "weighted" in (w_chk or [])
+        lvl = "level_metrics" in (lvl_chk or [])
+        score_col = "nota_ponderada" if use_w else "nota_bruta"
+        all_scored = _get_cached_season_scored(temporada, alpha_val, _get_ref_gfr_rating(ref_liga_id), lvl, db_ver)
+        items_list = db.get_squad_plan_items(plan_id)
+        plan_items_map = {str(i["player_id"]): str(i["status"]) for i in items_list}
+        pos_overrides_map = {str(i["player_id"]): str(i["custom_pos"]) for i in items_list if i.get("custom_pos")}
+
+        club_df = all_scored[all_scored["clube"] == club].copy()
+        club_pids = set(club_df["player_id"].values)
+        ext_pids = [pid for pid, st in plan_items_map.items() if st == "Alvo" and pid not in club_pids]
+        ext_df = all_scored[all_scored["player_id"].isin(ext_pids)].copy()
+
+        rows = []
+        for _, r in club_df.iterrows():
+            pid = str(r["player_id"])
+            st = plan_items_map.get(pid, "Fica")
+            if st in ("Fica", "Renova", "Alvo"):
+                rec = r.to_dict()
+                rec["effective_pos"] = pos_overrides_map.get(pid) or str(r["posicao"])
+                rows.append(rec)
+        for _, r in ext_df.iterrows():
+            pid = str(r["player_id"])
+            rec = r.to_dict()
+            rec["effective_pos"] = pos_overrides_map.get(pid) or str(r["posicao"])
+            rows.append(rec)
+
+        planned_df = pd.DataFrame(rows)
+        filled = auto_fill_lineup(
+            planned_df,
+            formation=formation or "4-3-3",
+            score_col=score_col,
+            existing_lineup=cur_lineup or {},
+        )
+        try:
+            db.save_squad_plan_lineup(plan_id, formation or "4-3-3", json.dumps(filled))
+        except Exception:
+            pass
+        return filled
+
+    return dash.no_update
+
+
+@app.callback(
+    Output("store-pitch-slot", "data"),
+    Input({"type": "pitch-slot-btn", "slot": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def select_pitch_slot(clicks: list[int]) -> Any:
+    if not clicks or not any(c and c > 0 for c in clicks):
+        return dash.no_update
+    trig = ctx.triggered_id
+    if isinstance(trig, dict) and trig.get("type") == "pitch-slot-btn":
+        return str(trig["slot"])
+    return dash.no_update
+
+
+@app.callback(
+    Output("store-pitch-lineup", "data", allow_duplicate=True),
+    Input("pitch-slot-starter-dd", "value"),
+    Input("pitch-slot-sub1-dd", "value"),
+    Input("pitch-slot-sub2-dd", "value"),
+    State("store-pitch-slot", "data"),
+    State("store-pitch-lineup", "data"),
+    State("store-pitch-formation", "data"),
+    State("store-planner-plan-id", "data"),
+    prevent_initial_call=True,
+)
+def update_pitch_slot_players(
+    starter: str | None,
+    sub1: str | None,
+    sub2: str | None,
+    slot_id: str,
+    cur_lineup: dict[str, list[str]] | None,
+    formation: str,
+    plan_id: int,
+) -> Any:
+    updated = dict(cur_lineup or {})
+    chosen = [p for p in (starter, sub1, sub2) if p]
+    updated[slot_id] = chosen
+    try:
+        db.save_squad_plan_lineup(plan_id, formation, json.dumps(updated))
+    except Exception:
+        pass
+    return updated
+
+
+@app.callback(
+    Output("store-pitch-show-backups", "data"),
+    Input("pitch-show-backups-chk", "value"),
+    prevent_initial_call=True,
+)
+def toggle_pitch_backups(vals: list[str] | None) -> bool:
+    return "show" in (vals or [])
+
+
+@app.callback(
     Output("store-selected-player", "data", allow_duplicate=True),
     Output("store-position", "data", allow_duplicate=True),
     Output("position-dd", "value", allow_duplicate=True),
@@ -1076,64 +1316,26 @@ def update_h2h_category(cat: str | None) -> str:
 # ---------- CALLBACKS DO PLANEJADOR DE ELENCO ----------
 
 @app.callback(
-    Output("store-planner-club", "data"),
-    Output("store-planner-plan-id", "data"),
     Output("store-planner-feedback", "data"),
     Output("store-planner-version", "data"),
-    Input("planner-club-dd", "value"),
-    Input("planner-scenario-dd", "value"),
-    Input("btn-create-scenario", "n_clicks"),
     Input("btn-planner-add-target", "n_clicks"),
-    State("planner-new-scenario-input", "value"),
     State("planner-add-player-dd", "value"),
-    State("store-planner-club", "data"),
     State("store-planner-plan-id", "data"),
     State("store-planner-version", "data"),
     prevent_initial_call=True,
 )
-def manage_planner_toolbar(
-    club_val: str | None,
-    plan_val: int | None,
-    _create_sc: int,
-    _add_target: int,
-    new_sc_name: str | None,
+def manage_planner_add_target(
+    n_clicks: int,
     target_pid: str | None,
-    cur_club: str,
     cur_plan_id: int,
     version: int,
-) -> tuple[str, int, str, int]:
-    trig = ctx.triggered_id
-
-    if trig == "planner-club-dd" and club_val:
-        plans = db.list_squad_plans()
-        match = next((p for p in plans if p["club"] == club_val), None)
-        if match:
-            return club_val, int(match["id"]), "", version + 1
-        new_id = db.create_squad_plan(f"{club_val} 2027 — Base", club_val)
-        return club_val, new_id, f"Cenário criado para {club_val}.", version + 1
-
-    if trig == "planner-scenario-dd" and plan_val is not None:
-        plans = db.list_squad_plans()
-        match = next((p for p in plans if int(p["id"]) == int(plan_val)), None)
-        club_name = match["club"] if match else cur_club
-        return club_name, int(plan_val), "", version + 1
-
-    if trig == "btn-create-scenario":
-        if not new_sc_name or not new_sc_name.strip():
-            return cur_club, cur_plan_id, "Informe um nome para o novo cenário.", version
-        try:
-            new_id = db.create_squad_plan(new_sc_name.strip(), cur_club)
-            return cur_club, new_id, f"Cenário '{new_sc_name.strip()}' criado!", version + 1
-        except Exception:
-            return cur_club, cur_plan_id, "Já existe um cenário com esse nome.", version
-
-    if trig == "btn-planner-add-target":
-        if not target_pid:
-            return cur_club, cur_plan_id, "Selecione um jogador para adicionar como alvo.", version
-        db.set_squad_plan_item(cur_plan_id, target_pid, "Alvo")
-        return cur_club, cur_plan_id, "Reforço adicionado ao planejador!", version + 1
-
-    return cur_club, cur_plan_id, "", version
+) -> tuple[Any, Any]:
+    if not n_clicks or n_clicks <= 0:
+        return dash.no_update, dash.no_update
+    if not target_pid:
+        return "Selecione um jogador para adicionar como alvo.", version
+    db.set_squad_plan_item(cur_plan_id, target_pid, "Alvo")
+    return "Reforço adicionado ao planejador!", version + 1
 
 
 @app.callback(
@@ -1151,7 +1353,7 @@ def update_planner_player_status(_values: list[str], plan_id: int, version: int)
     new_status = ctx.triggered[0]["value"]
     if new_status == "REMOVE":
         db.remove_squad_plan_item(plan_id, pid)
-    elif new_status in ("Fica", "Vende", "Empresta", "Libera", "Alvo"):
+    elif new_status in ("Fica", "Renova", "Vende", "Empresta", "Libera", "Alvo"):
         db.set_squad_plan_item(plan_id, pid, new_status)
     return version + 1
 
@@ -1396,11 +1598,18 @@ def export_csv(n_clicks: int, temporada: str) -> Any:
     Input("store-club-subtab", "data"),
     Input("store-club-home-filters", "data"),
     Input("store-club-squad-cat", "data"),
+    Input("store-club-show-youth", "data"),
     Input("store-planner-plan-id", "data"),
     Input("store-planner-version", "data"),
     Input("store-planner-feedback", "data"),
     Input("store-planner-sub-pid", "data"),
     Input("store-planner-sub-filters", "data"),
+    Input("store-planner-add-pos", "data"),
+    Input("store-pitch-open", "data"),
+    Input("store-pitch-formation", "data"),
+    Input("store-pitch-lineup", "data"),
+    Input("store-pitch-slot", "data"),
+    Input("store-pitch-show-backups", "data"),
     Input("store-scatter-axes", "data"),
     Input("store-analises-sim-pid", "data"),
     Input("store-selected-league", "data"),
@@ -1430,11 +1639,18 @@ def render_main_view(
     club_subtab: str,
     club_home_filters: dict[str, str],
     club_squad_cat: str,
+    club_show_youth: bool,
     planner_plan_id: int,
     _planner_ver: int,
     planner_feedback: str,
     planner_sub_pid: str | None,
     planner_sub_filters: dict[str, Any],
+    planner_add_pos: str | None,
+    pitch_open: bool,
+    pitch_formation: str,
+    pitch_lineup: dict[str, list[str]] | None,
+    pitch_slot: str,
+    pitch_show_backups: bool,
     scatter_axes: dict[str, str],
     analises_sim_pid: str | None,
     selected_league_id: str,
@@ -1540,12 +1756,18 @@ def render_main_view(
                 standing_info=standing_info,
                 category_group=club_squad_cat,
                 use_weighted=use_weighted,
+                show_youth=bool(club_show_youth),
             )
             return title, badge, body
 
         if club_subtab == "planejador":
             items_list = db.get_squad_plan_items(planner_plan_id)
             plan_items_map = {str(i["player_id"]): str(i["status"]) for i in items_list}
+            pos_overrides_map = {
+                str(i["player_id"]): str(i["custom_pos"])
+                for i in items_list
+                if i.get("custom_pos")
+            }
             banner = render_club_header_banner(club_df, planner_club, club_logo, standing_info, use_weighted)
             planner_body = render_planejador_view(
                 all_scored_df=all_scored,
@@ -1561,9 +1783,19 @@ def render_main_view(
                 club_logo_url=club_logo,
                 standing_info=standing_info,
                 show_club_hero=False,
+                plan_pos_overrides=pos_overrides_map,
+                pitch_open=bool(pitch_open),
+                pitch_formation=pitch_formation or "4-3-3",
+                pitch_lineup=pitch_lineup,
+                pitch_selected_slot=pitch_slot,
+                pitch_show_backups=bool(pitch_show_backups),
+                add_pos_filter=planner_add_pos,
             )
             title = [html.Span("/", className="title-slash"), f"{planner_club} · Planejador de Elenco"]
-            return title, badge, html.Div([banner, planner_body])
+            return title, badge, html.Div(
+                [banner, planner_body],
+                style={"paddingRight": "425px" if pitch_open else "0px", "transition": "padding-right 0.16s ease"},
+            )
 
         if club_subtab == "analises":
             league_players = all_scored[all_scored["liga_id"] == c_liga]
@@ -1579,7 +1811,12 @@ def render_main_view(
             )
             return title, badge, body
 
-        # Padrão: Visão Geral do Clube
+        # Padrão: Visão Geral do Clube (garante últimas 5 partidas incluindo copas)
+        club_fixtures = db.get_club_fixtures_df(planner_club, limit=5)
+        if len(club_fixtures) < 5:
+            fetch_club_last_5_all_competitions(db, planner_club, c_liga)
+            club_fixtures = db.get_club_fixtures_df(planner_club, limit=5)
+
         title = [html.Span("/", className="title-slash"), f"{planner_club} · Visão Geral"]
         body = render_club_overview_view(
             club_df=club_df,
@@ -1587,7 +1824,7 @@ def render_main_view(
             club_logo_url=club_logo,
             standing_info=standing_info,
             league_standings_df=st_df,
-            club_fixtures_df=db.get_club_fixtures_df(planner_club),
+            club_fixtures_df=club_fixtures,
             use_weighted=use_weighted,
         )
         return title, badge, body

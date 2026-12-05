@@ -110,6 +110,23 @@ def enrich_from_transfermarkt_csv(db: Database, csv_path: Path | str) -> int:
             grouped.setdefault(k, []).append(rec)
 
     foot_map = {"right": "Direito", "left": "Esquerdo", "both": "Ambidestro"}
+    sub_pos_map = {
+        "goalkeeper": "GL",
+        "centre-back": "ZG",
+        "center-back": "ZG",
+        "left-back": "LT",
+        "right-back": "LT",
+        "defensive midfield": "VOL",
+        "central midfield": "MEI",
+        "attacking midfield": "MEI",
+        "left midfield": "PT",
+        "right midfield": "PT",
+        "left winger": "PT",
+        "right winger": "PT",
+        "second striker": "CT",
+        "centre-forward": "CT",
+        "center-forward": "CT",
+    }
 
     def _pick_match(nome: str, clube: str, birth_year: int | None, idade: int | None) -> dict[str, Any] | None:
         key = _norm_text(nome)
@@ -169,6 +186,8 @@ def enrich_from_transfermarkt_csv(db: Database, csv_path: Path | str) -> int:
             foot = foot_map.get(foot_raw, tm.get("pe_dominante"))
             nat = tm.get("country_of_citizenship", tm.get("nacionalidade"))
             photo = tm.get("image_url", tm.get("foto_url"))
+            sub_pos_raw = str(tm.get("sub_position", "") or "").strip().lower()
+            mapped_pos = sub_pos_map.get(sub_pos_raw)
 
             conn.execute(
                 """
@@ -178,7 +197,8 @@ def enrich_from_transfermarkt_csv(db: Database, csv_path: Path | str) -> int:
                     altura_cm = COALESCE(?, altura_cm),
                     pe_dominante = COALESCE(?, pe_dominante),
                     nacionalidade = COALESCE(?, nacionalidade),
-                    foto_url = COALESCE(?, foto_url)
+                    foto_url = COALESCE(?, foto_url),
+                    posicao = COALESCE(?, posicao)
                 WHERE player_id = ?
                 """,
                 (
@@ -188,6 +208,7 @@ def enrich_from_transfermarkt_csv(db: Database, csv_path: Path | str) -> int:
                     None if (foot is None or pd.isna(foot)) else str(foot),
                     None if (nat is None or pd.isna(nat)) else str(nat),
                     None if (photo is None or pd.isna(photo)) else str(photo),
+                    mapped_pos,
                     row["player_id"],
                 ),
             )

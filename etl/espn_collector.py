@@ -334,7 +334,15 @@ def sync_espn_league_players(db: Database, liga_id: str, season: str = "2026") -
         logo_url = logos[0].get("href") if logos else None
         if tid and name:
             teams_meta.append((tid, name))
-            club_rows.append({"clube": name, "liga_id": liga_id, "logo_url": logo_url, "short_name": t.get("shortDisplayName") or name})
+            club_rows.append(
+                {
+                    "clube": name,
+                    "liga_id": liga_id,
+                    "logo_url": logo_url,
+                    "short_name": t.get("shortDisplayName") or name,
+                    "espn_team_id": tid,
+                }
+            )
 
     db.upsert_clubs(club_rows)
 
@@ -348,6 +356,136 @@ def sync_espn_league_players(db: Database, liga_id: str, season: str = "2026") -
             all_records.extend(fut.result())
 
     return db.upsert_player_seasons(all_records)
+
+
+def fetch_club_last_5_all_competitions(db: Database, clube: str, liga_id: str, timeout: float = 10.0) -> int:
+    """
+    Busca as últimas 5 partidas encerradas de um clube em TODAS as competições
+    (liga nacional + copas nacionais + copas internacionais) via ESPN Team Schedule.
+    """
+    tid = db.get_club_espn_id(clube)
+    if not tid:
+        # Tenta descobrir espn_team_id via /teams da liga
+        slug = ESPN_LEAGUE_SLUGS.get(liga_id)
+        if slug:
+            try:
+                r = httpx.get(f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/teams", timeout=timeout)
+                if r.status_code == 200:
+                    for entry in r.json().get("sports", [{}])[0].get("leagues", [{}])[0].get("teams", []):
+                        t = entry.get("team") or {}
+                        tname = str(t.get("displayName") or t.get("name") or "")
+                        if tname.lower() == clube.lower() or clube.lower().split()[0] in tname.lower():
+                            tid = str(t.get("id") or "")
+                            db.upsert_clubs([{"clube": clube, "liga_id": liga_id, "espn_team_id": tid}])
+                            break
+            except Exception:
+                pass
+    if not tid:
+        return 0
+
+    # Consulta a liga do clube + copas nacionais e internacionais da região em paralelo
+    region_cups_map: dict[str, list[str]] = {
+        "BRA_1": ["bra.1", "bra.copa_do_brazil", "conmebol.libertadores", "conmebol.sudamericana"],
+        "BRA_2": ["bra.2", "bra.copa_do_brazil"],
+        "ARG_1": ["arg.1", "arg.copa", "conmebol.libertadores", "conmebol.sudamericana"],
+    }
+    base_slug = ESPN_LEAGUE_SLUGS.get(liga_id, "bra.1")
+    comp_slugs = region_cups_map.get(liga_id, [base_slug, "uefa.champions", "uefa.europa", "uefa.europa.conf"])
+
+    friendly_comp_names = {
+        "bra.1": "Brasileirão Série A",
+        "bra.2": "Brasileirão Série B",
+        "bra.copa_do_brazil": "Copa do Brasil",
+        "conmebol.libertadores": "Copa Libertadores",
+        "conmebol.sudamericana": "Copa Sul-Americana",
+        "arg.1": "Liga Profesional",
+        "arg.copa": "Copa Argentina",
+        "uefa.champions": "Champions League",
+        "uefa.europa": "Europa League",
+        "uefa.europa.conf": "Conference League",
+        "eng.1": "Premier League",
+        "esp.1": "LaLiga",
+        "ger.1": "Bundesliga",
+        "ita.1": "Serie A",
+        "fra.1": "Ligue 1",
+        "por.1": "Liga Portugal",
+        "bel.1": "Pro League",
+        "eng.2": "Championship",
+        "ned.1": "Eredivisie",
+    }
+
+    def _fetch_comp_events(c_slug: str) -> list[dict[str, Any]]:
+        url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{c_slug}/teams/{tid}/schedule"
+        try:
+            r = httpx.get(url, timeout=timeout, follow_redirects=True)
+            if r.status_code != 200:
+                return []
+            d = r.json()
+            c_name = friendly_comp_names.get(c_slug, str((d.get("league") or {}).get("name") or c_slug))
+            evs = d.get("events") or []
+            for e in evs:
+                e["_comp_name"] = c_name
+            return evs
+        except Exception:
+            return []
+
+    raw_events: list[dict[str, Any]] = []
+    with ThreadPoolExecutor(max_workers=len(comp_slugs)) as pool:
+        for res in pool.map(_fetch_comp_events, comp_slugs):
+            raw_events.extend(res)
+
+    completed_fixtures: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for ev in raw_events:
+        ev_id = str(ev.get("id") or "")
+        if not ev_id or ev_id in seen_ids:
+            continue
+        comp = (ev.get("competitions") or [{}])[0]
+        status_type = ((comp.get("status") or {}).get("type") or {})
+        if not status_type.get("completed"):
+            continue
+        competitors = comp.get("competitors") or []
+        if len(competitors) < 2:
+            continue
+        seen_ids.add(ev_id)
+        home = next((c for c in competitors if c.get("homeAway") == "home"), competitors[0])
+        away = next((c for c in competitors if c.get("homeAway") == "away"), competitors[1])
+        h_team = home.get("team") or {}
+        a_team = away.get("team") or {}
+
+        def _sc(c: dict[str, Any]) -> int | None:
+            sc = c.get("score")
+            if isinstance(sc, dict):
+                sc = sc.get("value")
+            try:
+                return int(round(float(sc)))
+            except (TypeError, ValueError):
+                return None
+
+        match_date = str(ev.get("date") or "")[:16].replace("T", " ")
+        comp_name = str(ev.get("_comp_name") or "Liga / Copa")
+
+        h_logos = h_team.get("logos") or []
+        a_logos = a_team.get("logos") or []
+        completed_fixtures.append(
+            {
+                "fixture_id": f"espn_{ev_id}",
+                "liga_id": liga_id,
+                "temporada": match_date[:4] if len(match_date) >= 4 else "2026",
+                "match_date": match_date,
+                "home_team": str(h_team.get("displayName") or h_team.get("name") or ""),
+                "home_logo": h_team.get("logo") or (h_logos[0].get("href") if h_logos else None),
+                "away_team": str(a_team.get("displayName") or a_team.get("name") or ""),
+                "away_logo": a_team.get("logo") or (a_logos[0].get("href") if a_logos else None),
+                "home_score": _sc(home),
+                "away_score": _sc(away),
+                "status": str(status_type.get("shortDetail") or "Fim"),
+                "competition_name": comp_name,
+            }
+        )
+
+    completed_fixtures.sort(key=lambda x: x["match_date"], reverse=True)
+    return db.upsert_fixtures(completed_fixtures[:8])
 
 
 def sync_all_espn_leagues(db: Database, include_players: bool = True) -> dict[str, int]:

@@ -9,9 +9,19 @@ from analytics.similarity import find_similar_players
 from config.loader import load_positions
 from ui.components.formatters import fmt_int, format_currency_eur, is_contract_expiring_soon
 from ui.components.links import club_link_btn, league_link_btn, player_link_btn
+from ui.components.player_card import render_add_blank_card, render_eafc_planner_card
+from ui.components.tactical_pitch import auto_fill_lineup, render_tactical_pitch_panel
 
 
 STATUS_OPTIONS_SQUAD = [
+    {"label": "Fica", "value": "Fica"},
+    {"label": "Vende", "value": "Vende"},
+    {"label": "Empresta", "value": "Empresta"},
+    {"label": "Libera", "value": "Libera"},
+]
+
+STATUS_OPTIONS_EXPIRING = [
+    {"label": "Renova", "value": "Renova"},
     {"label": "Fica", "value": "Fica"},
     {"label": "Vende", "value": "Vende"},
     {"label": "Empresta", "value": "Empresta"},
@@ -58,6 +68,13 @@ def render_planejador_view(
     club_logo_url: str | None = None,
     standing_info: dict[str, Any] | None = None,
     show_club_hero: bool = True,
+    plan_pos_overrides: dict[str, str] | None = None,
+    pitch_open: bool = False,
+    pitch_formation: str = "4-3-3",
+    pitch_lineup: dict[str, list[str]] | None = None,
+    pitch_selected_slot: str | None = None,
+    pitch_show_backups: bool = True,
+    add_pos_filter: str | None = None,
 ) -> html.Div:
     """Renderiza a Aba Clubes: Visão Geral com Escudo + Destaques + Planejador de Elenco."""
     if all_scored_df.empty:
@@ -77,29 +94,33 @@ def render_planejador_view(
     external_alvo_pids = [pid for pid, st in plan_items.items() if st == "Alvo" and pid not in club_pids]
     external_df = all_scored_df[all_scored_df["player_id"].isin(external_alvo_pids)].copy()
 
-    # Junta elenco + alvos externos com status resolvido
+    # Junta elenco + alvos externos com status e posição customizada (Drag & Drop) resolvidos
+    pos_overrides = plan_pos_overrides or {}
     rows_combined: list[dict[str, Any]] = []
     for _, r in club_df.iterrows():
         pid = str(r["player_id"])
         rec = r.to_dict()
         rec["plan_status"] = plan_items.get(pid, "Fica")
+        rec["effective_pos"] = pos_overrides.get(pid) or str(r["posicao"])
         rec["is_external"] = False
         rows_combined.append(rec)
     for _, r in external_df.iterrows():
+        pid = str(r["player_id"])
         rec = r.to_dict()
         rec["plan_status"] = "Alvo"
+        rec["effective_pos"] = pos_overrides.get(pid) or str(r["posicao"])
         rec["is_external"] = True
         rows_combined.append(rec)
 
     squad_df = pd.DataFrame(rows_combined)
 
-    # Cálculos executivos
-    fica_df = squad_df[squad_df["plan_status"] == "Fica"]
+    # Cálculos executivos (inclui 'Renova' junto com 'Fica' e 'Alvo' no elenco planejado)
+    fica_df = squad_df[squad_df["plan_status"].isin(["Fica", "Renova"])]
     vende_df = squad_df[squad_df["plan_status"] == "Vende"]
     empresta_df = squad_df[squad_df["plan_status"] == "Empresta"]
     libera_df = squad_df[squad_df["plan_status"] == "Libera"]
     alvo_df = squad_df[squad_df["plan_status"] == "Alvo"]
-    planned_df = squad_df[squad_df["plan_status"].isin(["Fica", "Alvo"])]
+    planned_df = squad_df[squad_df["plan_status"].isin(["Fica", "Renova", "Alvo"])]
 
     receita_est = float(vende_df["valor_mercado_eur"].fillna(0).sum()) if not vende_df.empty else 0.0
     custo_est = float(alvo_df["valor_mercado_eur"].fillna(0).sum()) if not alvo_df.empty else 0.0
@@ -196,10 +217,12 @@ def render_planejador_view(
         style={"marginBottom": "16px", "borderTop": "4px solid #009739"},
     )
 
-    # 1. Barra de controle do Planejador (Clube, Cenário e Adicionar Reforço — otimizado para 8k+ atletas)
+    # 1. Barra de controle do Planejador (otimizado para 8k+ atletas, respeita filtro de posição da cartinha '+')
     external_candidates = all_scored_df[~all_scored_df["player_id"].isin(club_pids | set(external_alvo_pids))]
+    if add_pos_filter and add_pos_filter in positions_cfg:
+        external_candidates = external_candidates[external_candidates["posicao"] == add_pos_filter]
     top_ext = external_candidates[external_candidates["minutos_totais"] >= 360]
-    if len(top_ext) < 100:
+    if len(top_ext) < 80:
         top_ext = external_candidates
     top_ext = top_ext.nlargest(250, score_col)
     add_player_opts = [
@@ -217,72 +240,24 @@ def render_planejador_view(
         )
     ]
 
-    plan_opts = [{"label": f"{p['name']} ({p['club']})", "value": p["id"]} for p in plans_list]
+    pos_filter_label = (
+        f"Adicionar Reforço — {positions_cfg[add_pos_filter]['name']} ({add_pos_filter})"
+        if add_pos_filter and add_pos_filter in positions_cfg
+        else "Adicionar Jogador / Reforço ao Planejador"
+    )
 
     toolbar = html.Div(
         [
             html.Div(
                 [
-                    html.Span("Clube do Elenco", className="filter-label"),
-                    dcc.Dropdown(
-                        id="planner-club-dd",
-                        options=[{"label": c, "value": c} for c in clubs],
-                        value=selected_club,
-                        clearable=False,
-                        style={"width": "210px", "fontSize": "13px"},
-                    ),
-                ],
-                className="filter-group",
-            ),
-            html.Div(
-                [
-                    html.Span("Cenário Salvo", className="filter-label"),
-                    dcc.Dropdown(
-                        id="planner-scenario-dd",
-                        options=plan_opts,
-                        value=active_plan_id,
-                        clearable=False,
-                        style={"width": "230px", "fontSize": "13px"},
-                    ),
-                ],
-                className="filter-group",
-            ),
-            html.Div(
-                [
-                    html.Span("Novo Cenário", className="filter-label"),
-                    html.Div(
-                        [
-                            dcc.Input(
-                                id="planner-new-scenario-input",
-                                type="text",
-                                placeholder="Ex.: Vasco 2027 Ofensivo",
-                                className="vascout-input",
-                                style={"width": "185px"},
-                            ),
-                            html.Button(
-                                "+ Criar",
-                                id="btn-create-scenario",
-                                n_clicks=0,
-                                className="btn-secondary",
-                                title="Cria um novo cenário de planejamento para este clube",
-                                **{"data-tooltip": "Cria um novo cenário salvo para comparar planos de elenco"},
-                            ),
-                        ],
-                        style={"display": "flex", "gap": "6px"},
-                    ),
-                ],
-                className="filter-group",
-            ),
-            html.Div(
-                [
-                    html.Span("Adicionar Jogador / Reforço ao Planejador", className="filter-label"),
+                    html.Span(pos_filter_label, className="filter-label"),
                     html.Div(
                         [
                             dcc.Dropdown(
                                 id="planner-add-player-dd",
                                 options=add_player_opts,
                                 placeholder="Buscar jogador em qualquer liga...",
-                                style={"width": "320px", "fontSize": "12.5px"},
+                                style={"width": "340px", "fontSize": "12.5px"},
                             ),
                             html.Button(
                                 "+ Adicionar Alvo",
@@ -292,12 +267,24 @@ def render_planejador_view(
                                 title="Inclui o jogador selecionado no elenco planejado como alvo de contratação",
                                 **{"data-tooltip": "Adiciona o jogador escolhido como possível contratação (Alvo)"},
                             ),
+                            html.Button(
+                                "↺ Resetar",
+                                id="btn-reset-planner",
+                                n_clicks=0,
+                                className="btn-secondary",
+                                title="Restaura todas as posições originais, status e escalação",
+                                **{"data-tooltip": "Reseta todas as alterações (arrastar, status e campo tático)"},
+                            ),
                         ],
-                        style={"display": "flex", "gap": "6px", "alignItems": "center"},
+                        style={"display": "flex", "gap": "8px", "alignItems": "center", "flexWrap": "wrap"},
                     ),
                 ],
                 className="filter-group",
-                style={"marginLeft": "auto"},
+                style={"flex": "1"},
+            ),
+            html.Div(
+                "💡 Dica: clique e arraste qualquer jogador para outra posição (ex.: Meia → Volante).",
+                style={"fontSize": "11.5px", "color": "#5b6e63", "alignSelf": "center"},
             ),
             html.Div(feedback, style={"width": "100%", "fontSize": "12px", "color": "#007A2E", "fontWeight": "600"})
             if feedback
@@ -457,93 +444,22 @@ def render_planejador_view(
             className="replacement-panel",
         )
 
-    # 4. Listagem do Elenco agrupada por Posição
+    # 4. Grid de Cartinhas estilo EAFC por Posição (arrastáveis + cartinha '+' em branco no final)
     pos_sections = []
     for pos_code, pos_cfg in positions_cfg.items():
-        grp = squad_df[squad_df["posicao"] == pos_code].sort_values(score_col, ascending=False)
-        kept_count = int(grp["plan_status"].isin(["Fica", "Alvo"]).sum()) if not grp.empty else 0
+        grp = squad_df[squad_df["effective_pos"] == pos_code].sort_values(score_col, ascending=False)
+        kept_count = int(grp["plan_status"].isin(["Fica", "Renova", "Alvo"]).sum()) if not grp.empty else 0
         alert_txt = " ⚠ Carência" if kept_count == 0 else ""
 
-        player_rows = []
+        cards = []
         for idx_p, (_, p) in enumerate(grp.iterrows()):
-            pid = str(p["player_id"])
-            st = str(p["plan_status"])
-            exp_soon = is_contract_expiring_soon(p.get("fim_contrato"))
             is_ext = bool(p["is_external"])
-            p_club = str(p["clube"])
-            p_liga = str(p["liga_id"])
+            exp_soon = is_contract_expiring_soon(p.get("fim_contrato"))
+            opts = STATUS_OPTIONS_TARGET if is_ext else (STATUS_OPTIONS_EXPIRING if exp_soon else STATUS_OPTIONS_SQUAD)
+            cards.append(render_eafc_planner_card(p, pos_code, idx_p, score_col, opts))
 
-            player_rows.append(
-                html.Div(
-                    [
-                        html.Div(
-                            [
-                                html.Div(
-                                    [
-                                        html.Span(str(p["nome"]), style={"fontWeight": "800"}),
-                                        html.Span(
-                                            " 🌱 Base",
-                                            style={
-                                                "fontSize": "10.5px",
-                                                "fontWeight": "800",
-                                                "color": "#007A2E",
-                                                "background": "#e6f6ec",
-                                                "padding": "1px 6px",
-                                                "borderRadius": "999px",
-                                                "marginLeft": "5px",
-                                            },
-                                            title="Jogador da Base (Sub-20)",
-                                        )
-                                        if _is_youth_player(p.get("idade"))
-                                        else None,
-                                        player_link_btn(pid, pos_code, f"plan_{pos_code}_{idx_p}"),
-                                        html.Span(" [ALVO]", style={"color": "#007A2E", "fontSize": "11px", "fontWeight": "800"}) if is_ext else None,
-                                    ]
-                                ),
-                                html.Div(
-                                    [
-                                        html.Span(p_club),
-                                        club_link_btn(p_club, f"plan_{pos_code}_{idx_p}"),
-                                        html.Span(f" · {p['liga_nome']}", style={"marginLeft": "4px"}),
-                                        league_link_btn(p_liga, f"plan_{pos_code}_{idx_p}"),
-                                    ]
-                                    if is_ext
-                                    else f"Pé: {p.get('pe_dominante') or '—'} · {fmt_int(p.get('altura_cm'), ' cm')}",
-                                    style={"fontSize": "11px", "color": "#5b6e63", "marginTop": "2px"},
-                                ),
-                            ]
-                        ),
-                        html.Div(fmt_int(p.get("idade"), " anos")),
-                        html.Div(format_currency_eur(p.get("valor_mercado_eur")), style={"fontWeight": "700"}),
-                        html.Div(
-                            f"{p.get('fim_contrato', '—')}" + (" ⚠" if exp_soon else ""),
-                            style={"color": "#b45309" if exp_soon else "#374151", "fontWeight": "700" if exp_soon else "500"},
-                        ),
-                        html.Div(html.Span(f"{p[score_col]:.2f}", className="nota-pill nota-pill-highlight")),
-                        html.Div(
-                            dcc.Dropdown(
-                                id={"type": "planner-status-dd", "pid": pid},
-                                options=STATUS_OPTIONS_TARGET if is_ext else STATUS_OPTIONS_SQUAD,
-                                value=st,
-                                clearable=False,
-                                style={"fontSize": "12px"},
-                            )
-                        ),
-                        html.Div(
-                            html.Button(
-                                "Procurar Substituto",
-                                id={"type": "planner-find-sub-btn", "pid": pid},
-                                n_clicks=0,
-                                className="btn-outline-red",
-                                title="Busca jogadores de perfil estatístico semelhante para substituir este atleta",
-                                **{"data-tooltip": "Encontrar substitutos com perfil estatístico parecido em todas as ligas"},
-                            ),
-                            style={"textAlign": "right"},
-                        ),
-                    ],
-                    className=f"planner-player-row status-{st}",
-                )
-            )
+        # Cartinha em branco com '+' para adicionar jogador nesta posição
+        cards.append(render_add_blank_card(pos_code, pos_cfg["name"]))
 
         pos_sections.append(
             html.Div(
@@ -563,17 +479,73 @@ def render_planejador_view(
                         className="planner-pos-header",
                     ),
                     html.Div(
-                        player_rows
-                        if player_rows
-                        else [html.Div("Nenhum jogador nesta posição. Use 'Adicionar Alvo' acima.", style={"fontSize": "12.5px", "color": "#6b7280"})]
+                        cards,
+                        style={"display": "flex", "flexWrap": "wrap", "gap": "12px", "alignItems": "stretch"},
                     ),
                 ],
                 className="planner-pos-section",
+                **{"data-drop-pos": pos_code},
             )
+        )
+
+    # 5. Alça discreta colada na borda da gaveta do Campo Tático (acompanha aberto/fechado)
+    chevron_char = "»" if pitch_open else "«"
+    edge_toggle_btn = html.Button(
+        [
+            html.Span(chevron_char, style={"color": "#6ee79c", "fontSize": "12px", "fontWeight": "800"}),
+            html.Span(
+                "Campo Tático",
+                style={
+                    "color": "#e5f3ea",
+                    "fontSize": "11px",
+                    "fontWeight": "700",
+                    "letterSpacing": "0.04em",
+                    "whiteSpace": "nowrap",
+                },
+            ),
+            html.Span(chevron_char, style={"color": "#6ee79c", "fontSize": "12px", "fontWeight": "800"}),
+        ],
+        id="btn-toggle-pitch",
+        n_clicks=0,
+        className="pitch-edge-toggle",
+        title="Ocultar Campo Tático" if pitch_open else "Abrir Campo Tático",
+        style={
+            "position": "fixed",
+            "right": "410px" if pitch_open else "0px",
+            "top": "50%",
+            "transform": "translateY(-50%)",
+            "zIndex": 1400,
+            "writingMode": "vertical-rl",
+            "textOrientation": "mixed",
+            "display": "flex",
+            "alignItems": "center",
+            "justifyContent": "center",
+            "gap": "8px",
+            "padding": "12px 6px",
+            "borderRadius": "10px 0 0 10px",
+            "border": "1px solid rgba(0, 151, 57, 0.55)",
+            "borderRight": "none",
+            "background": "linear-gradient(180deg, #0c2217 0%, #103020 100%)",
+            "boxShadow": "-3px 3px 12px rgba(7, 20, 14, 0.25)",
+            "cursor": "pointer",
+        },
+    )
+
+    pitch_drawer = None
+    if pitch_open:
+        resolved_lineup = pitch_lineup if pitch_lineup is not None else {}
+        pitch_drawer = render_tactical_pitch_panel(
+            planned_df=planned_df,
+            formation=pitch_formation,
+            lineup=resolved_lineup,
+            selected_slot=pitch_selected_slot,
+            show_backups=pitch_show_backups,
         )
 
     return html.Div(
         [
+            edge_toggle_btn,
+            pitch_drawer,
             club_hero_card if show_club_hero else None,
             toolbar,
             kpis,

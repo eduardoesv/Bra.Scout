@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS squad_plans (
 CREATE TABLE IF NOT EXISTS squad_plan_items (
     plan_id INTEGER NOT NULL,
     player_id TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('Fica', 'Vende', 'Empresta', 'Libera', 'Alvo')),
+    status TEXT NOT NULL CHECK (status IN ('Fica', 'Renova', 'Vende', 'Empresta', 'Libera', 'Alvo')),
     notes TEXT DEFAULT '',
     updated_at TEXT NOT NULL,
     PRIMARY KEY (plan_id, player_id),
@@ -244,6 +244,41 @@ class Database:
             p_cols = {r["name"] for r in conn.execute("PRAGMA table_info(player_seasons)").fetchall()}
             if "birth_year" not in p_cols:
                 conn.execute("ALTER TABLE player_seasons ADD COLUMN birth_year INTEGER")
+            c_cols = {r["name"] for r in conn.execute("PRAGMA table_info(clubs)").fetchall()}
+            if "espn_team_id" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN espn_team_id TEXT")
+            f_cols = {r["name"] for r in conn.execute("PRAGMA table_info(league_fixtures)").fetchall()}
+            if "competition_name" not in f_cols:
+                conn.execute("ALTER TABLE league_fixtures ADD COLUMN competition_name TEXT")
+            sp_cols = {r["name"] for r in conn.execute("PRAGMA table_info(squad_plan_items)").fetchall()}
+            if "custom_pos" not in sp_cols:
+                conn.execute("ALTER TABLE squad_plan_items ADD COLUMN custom_pos TEXT")
+            pl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(squad_plans)").fetchall()}
+            if "lineup_json" not in pl_cols:
+                conn.execute("ALTER TABLE squad_plans ADD COLUMN lineup_json TEXT")
+            # Migra CHECK constraint de squad_plan_items para aceitar 'Renova' em bancos antigos
+            tbl_sql = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='squad_plan_items'"
+            ).fetchone()
+            if tbl_sql and tbl_sql["sql"] and "'Renova'" not in tbl_sql["sql"]:
+                conn.executescript(
+                    """
+                    CREATE TABLE squad_plan_items_new (
+                        plan_id INTEGER NOT NULL,
+                        player_id TEXT NOT NULL,
+                        status TEXT NOT NULL CHECK (status IN ('Fica', 'Renova', 'Vende', 'Empresta', 'Libera', 'Alvo')),
+                        notes TEXT DEFAULT '',
+                        custom_pos TEXT,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (plan_id, player_id),
+                        FOREIGN KEY (plan_id) REFERENCES squad_plans(id) ON DELETE CASCADE
+                    );
+                    INSERT INTO squad_plan_items_new (plan_id, player_id, status, notes, custom_pos, updated_at)
+                    SELECT plan_id, player_id, status, notes, custom_pos, updated_at FROM squad_plan_items;
+                    DROP TABLE squad_plan_items;
+                    ALTER TABLE squad_plan_items_new RENAME TO squad_plan_items;
+                    """
+                )
 
     # ---------- LIGAS (GFR) ----------
 
@@ -438,17 +473,60 @@ class Database:
             rows = conn.execute("SELECT * FROM squad_plans ORDER BY created_at DESC").fetchall()
             return [dict(r) for r in rows]
 
-    def set_squad_plan_item(self, plan_id: int, player_id: str, status: str, notes: str = "") -> None:
+    def set_squad_plan_item(
+        self,
+        plan_id: int,
+        player_id: str,
+        status: str,
+        notes: str = "",
+        custom_pos: str | None = None,
+    ) -> None:
         sql = """
-        INSERT INTO squad_plan_items (plan_id, player_id, status, notes, updated_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO squad_plan_items (plan_id, player_id, status, notes, custom_pos, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(plan_id, player_id) DO UPDATE SET
             status = excluded.status,
-            notes = excluded.notes,
+            notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE squad_plan_items.notes END,
+            custom_pos = COALESCE(excluded.custom_pos, squad_plan_items.custom_pos),
             updated_at = excluded.updated_at
         """
         with self.connect() as conn:
-            conn.execute(sql, (plan_id, player_id, status, notes, _now_iso()))
+            conn.execute(sql, (plan_id, player_id, status, notes, custom_pos, _now_iso()))
+
+    def set_squad_plan_custom_pos(self, plan_id: int, player_id: str, custom_pos: str) -> None:
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT status FROM squad_plan_items WHERE plan_id = ? AND player_id = ?",
+                (plan_id, player_id),
+            ).fetchone()
+            status = str(existing["status"]) if existing else "Fica"
+            conn.execute(
+                """
+                INSERT INTO squad_plan_items (plan_id, player_id, status, notes, custom_pos, updated_at)
+                VALUES (?, ?, ?, '', ?, ?)
+                ON CONFLICT(plan_id, player_id) DO UPDATE SET
+                    custom_pos = excluded.custom_pos,
+                    updated_at = excluded.updated_at
+                """,
+                (plan_id, player_id, status, custom_pos, _now_iso()),
+            )
+
+    def reset_squad_plan(self, plan_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute("DELETE FROM squad_plan_items WHERE plan_id = ?", (plan_id,))
+            conn.execute("UPDATE squad_plans SET lineup_json = NULL WHERE id = ?", (plan_id,))
+
+    def save_squad_plan_lineup(self, plan_id: int, formation: str, lineup_json: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE squad_plans SET formation = ?, lineup_json = ? WHERE id = ?",
+                (formation, lineup_json, plan_id),
+            )
+
+    def get_squad_plan_meta(self, plan_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM squad_plans WHERE id = ?", (plan_id,)).fetchone()
+            return dict(row) if row else None
 
     def remove_squad_plan_item(self, plan_id: int, player_id: str) -> None:
         with self.connect() as conn:
@@ -471,12 +549,13 @@ class Database:
             return
         now = _now_iso()
         sql = """
-        INSERT INTO clubs (clube, liga_id, logo_url, short_name, updated_at)
-        VALUES (:clube, :liga_id, :logo_url, :short_name, :updated_at)
+        INSERT INTO clubs (clube, liga_id, logo_url, short_name, espn_team_id, updated_at)
+        VALUES (:clube, :liga_id, :logo_url, :short_name, :espn_team_id, :updated_at)
         ON CONFLICT(clube) DO UPDATE SET
             liga_id = COALESCE(excluded.liga_id, clubs.liga_id),
             logo_url = COALESCE(excluded.logo_url, clubs.logo_url),
             short_name = COALESCE(excluded.short_name, clubs.short_name),
+            espn_team_id = COALESCE(excluded.espn_team_id, clubs.espn_team_id),
             updated_at = excluded.updated_at
         """
         rows = [
@@ -485,12 +564,24 @@ class Database:
                 "liga_id": c.get("liga_id"),
                 "logo_url": c.get("logo_url"),
                 "short_name": c.get("short_name"),
+                "espn_team_id": c.get("espn_team_id"),
                 "updated_at": now,
             }
             for c in clubs
         ]
         with self.connect() as conn:
             conn.executemany(sql, rows)
+
+    def get_club_espn_id(self, clube: str) -> str | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT espn_team_id FROM clubs WHERE clube = ?", (clube,)).fetchone()
+            if row and row["espn_team_id"]:
+                return str(row["espn_team_id"])
+            row = conn.execute(
+                "SELECT espn_team_id FROM clubs WHERE lower(clube) LIKE ? LIMIT 1",
+                (f"%{clube.lower()}%",),
+            ).fetchone()
+            return str(row["espn_team_id"]) if row and row["espn_team_id"] else None
 
     def get_club_logo(self, clube: str) -> str | None:
         with self.connect() as conn:
@@ -583,20 +674,21 @@ class Database:
         INSERT INTO league_fixtures (
             fixture_id, liga_id, temporada, match_date,
             home_team, home_logo, away_team, away_logo,
-            home_score, away_score, status, updated_at
+            home_score, away_score, status, competition_name, updated_at
         ) VALUES (
             :fixture_id, :liga_id, :temporada, :match_date,
             :home_team, :home_logo, :away_team, :away_logo,
-            :home_score, :away_score, :status, :updated_at
+            :home_score, :away_score, :status, :competition_name, :updated_at
         )
         ON CONFLICT(fixture_id) DO UPDATE SET
             match_date = excluded.match_date,
             home_score = excluded.home_score,
             away_score = excluded.away_score,
             status = excluded.status,
+            competition_name = COALESCE(excluded.competition_name, league_fixtures.competition_name),
             updated_at = excluded.updated_at
         """
-        payload = [{**f, "updated_at": now} for f in fixtures]
+        payload = [{**f, "competition_name": f.get("competition_name"), "updated_at": now} for f in fixtures]
         with self.connect() as conn:
             conn.executemany(sql, payload)
         return len(payload)

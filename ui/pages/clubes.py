@@ -349,9 +349,9 @@ def render_club_overview_view(
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
     banner = render_club_header_banner(club_df, selected_club, club_logo_url, standing_info, use_weighted)
 
-    # 1. Últimas partidas do clube
+    # 1. Últimas 5 partidas do clube (incluindo copas nacionais e internacionais)
     match_cards = []
-    for _, f in club_fixtures_df.head(6).iterrows():
+    for _, f in club_fixtures_df.head(5).iterrows():
         h_s = f.get("home_score")
         a_s = f.get("away_score")
         is_home = selected_club.lower().split()[0] in str(f.get("home_team", "")).lower()
@@ -365,12 +365,14 @@ def render_club_overview_view(
             else:
                 res_badge = html.Span("E", className="meta-chip", style={"padding": "2px 7px"})
 
+        comp_label = str(f.get("competition_name") or "").strip()
+        meta_txt = f"{str(f.get('match_date', ''))[:10]}" + (f" · {comp_label}" if comp_label else f" · {f.get('status', '')}")
         match_cards.append(
             html.Div(
                 [
                     html.Div(
                         [
-                            html.Span(f"{str(f.get('match_date', ''))[:10]} · {f.get('status', '')}", style={"fontSize": "11px", "color": "#5b6e63"}),
+                            html.Span(meta_txt, style={"fontSize": "11px", "color": "#5b6e63", "fontWeight": "600"}),
                             res_badge,
                         ],
                         style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "6px"},
@@ -394,7 +396,7 @@ def render_club_overview_view(
 
     fixtures_card = html.Div(
         [
-            html.H3([html.Span("/", className="title-slash"), "Últimas Partidas"], className="card-title"),
+            html.H3([html.Span("/", className="title-slash"), "Últimas 5 Partidas (Liga & Copas)"], className="card-title"),
             html.Div(
                 match_cards
                 if match_cards
@@ -501,11 +503,16 @@ def render_club_squad_stats_view(
     standing_info: dict[str, Any] | None,
     category_group: str = "resumo",
     use_weighted: bool = True,
+    show_youth: bool = True,
 ) -> html.Div:
-    """Sub-página 2 do Clube: Elenco — Estatísticas completas dos jogadores do clube estilo Planilha."""
-    banner = render_club_header_banner(club_df, selected_club, club_logo_url, standing_info, use_weighted)
-    if club_df.empty:
-        return html.Div([banner, html.Div("Nenhum jogador cadastrado para este clube.", className="vascout-card")])
+    """Sub-página 2 do Clube: Elenco — Estatísticas completas dos jogadores do clube + toggle Base."""
+    filtered_df = club_df.copy()
+    if not show_youth and not filtered_df.empty:
+        filtered_df = filtered_df[~filtered_df["idade"].apply(is_youth_player)]
+
+    banner = render_club_header_banner(filtered_df, selected_club, club_logo_url, standing_info, use_weighted)
+    if filtered_df.empty:
+        return html.Div([banner, html.Div("Nenhum jogador cadastrado para este filtro.", className="vascout-card")])
 
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
     schema = load_schema()
@@ -517,7 +524,7 @@ def render_club_squad_stats_view(
         if key != "dados"
     ]
 
-    grid_df = club_df.copy()
+    grid_df = filtered_df.copy()
     grid_df["nome_exibicao"] = grid_df.apply(
         lambda r: f"{r['nome']} 🌱" if is_youth_player(r.get("idade")) else str(r["nome"]),
         axis=1,
@@ -572,7 +579,18 @@ def render_club_squad_stats_view(
 
     toolbar = html.Div(
         [
-            html.Span("🌱 = Jogador da Base (Sub-20)", className="meta-chip meta-chip-gfr"),
+            html.Button(
+                "🌱 Ocultar Base (Sub-20)" if show_youth else "🌱 Mostrar Base (Sub-20)",
+                id="btn-toggle-club-youth",
+                n_clicks=0,
+                className="btn-primary" if show_youth else "btn-secondary",
+                title="Exibe ou oculta atletas da base (Sub-20) na tabela e nos indicadores do cabeçalho do clube",
+                **{"data-tooltip": "Alterna exibição de atletas da Base e recalcula os KPIs do clube acima"},
+            ),
+            html.Span(
+                "Exibindo Profissional + Base" if show_youth else "Apenas Profissional (Base oculta)",
+                className="meta-chip meta-chip-gfr",
+            ),
             html.Div(
                 [
                     html.Span("Categoria de estatísticas:", className="filter-label"),
@@ -617,12 +635,76 @@ def render_club_analytics_view(
     standing_info: dict[str, Any] | None,
     use_weighted: bool = True,
 ) -> html.Div:
-    """Sub-página 4 do Clube: Análises contextuais do clube vs. liga e média geral."""
+    """Sub-página 4 do Clube: Perfil Analítico Completo (Efetividade de Ataque, Defesa e Média da Liga)."""
     banner = render_club_header_banner(club_df, selected_club, club_logo_url, standing_info, use_weighted)
     if club_df.empty or league_players_df.empty:
         return html.Div([banner, html.Div("Dados insuficientes para análise comparativa.", className="vascout-card")])
 
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
+
+    # Métricas ofensivas e defensivas agregadas do clube vs. média do campeonato
+    def _club_profile_metrics(df_sub: pd.DataFrame) -> dict[str, float]:
+        gols = float(df_sub["gols"].fillna(0).sum())
+        fin = float(df_sub["finalizacoes"].fillna(0).sum())
+        conv = (gols / fin * 100.0) if fin > 0 else 0.0
+        shots_per_goal = (fin / gols) if gols > 0 else 0.0
+        chutes_certos_sum = float((df_sub["chutes_certos_por_jogo"].fillna(0) * df_sub["jogos"].fillna(0)).sum())
+        precisao_chute = (chutes_certos_sum / fin * 100.0) if fin > 0 else 0.0
+        gl_df = df_sub[df_sub["posicao"] == "GL"]
+        defesas_gl = float(gl_df["defesas_pct"].dropna().mean()) if not gl_df.empty and gl_df["defesas_pct"].notna().any() else 0.0
+        cards_total = float(df_sub["cartoes_amarelos"].fillna(0).sum() + df_sub["cartoes_vermelhos"].fillna(0).sum() * 2)
+        faltas_med = float(df_sub["faltas_por_jogo"].fillna(0).mean())
+        return {
+            "gols": gols,
+            "finalizacoes": fin,
+            "conversao_pct": round(conv, 1),
+            "chutes_por_gol": round(shots_per_goal, 1),
+            "precisao_chute_pct": round(precisao_chute, 1),
+            "defesas_gl_pct": round(defesas_gl, 1),
+            "cartoes_total": cards_total,
+            "faltas_med": round(faltas_med, 2),
+        }
+
+    me_prof = _club_profile_metrics(club_df)
+    lg_prof = _club_profile_metrics(league_players_df)
+
+    # Gols Pró/Contra por jogo na tabela
+    gp_jogo = gc_jogo = lg_gp_jogo = lg_gc_jogo = 0.0
+    if standing_info and int(standing_info.get("jogos", 0)) > 0:
+        j_me = int(standing_info["jogos"])
+        gp_jogo = round(int(standing_info["gols_pro"]) / j_me, 2)
+        gc_jogo = round(int(standing_info["gols_contra"]) / j_me, 2)
+    if not league_standings_df.empty and (league_standings_df["jogos"] > 0).any():
+        valid_st = league_standings_df[league_standings_df["jogos"] > 0]
+        lg_gp_jogo = round(float((valid_st["gols_pro"] / valid_st["jogos"]).mean()), 2)
+        lg_gc_jogo = round(float((valid_st["gols_contra"] / valid_st["jogos"]).mean()), 2)
+
+    # 1. KPIs de Efetividade Ofensiva e Defensiva (Clube vs. Média da Liga)
+    def _kpi_comp(label: str, val_txt: str, avg_txt: str, better: bool) -> html.Div:
+        return html.Div(
+            [
+                html.Div(label, className="kpi-label"),
+                html.Div(
+                    [
+                        html.Span(val_txt, className="kpi-value", style={"fontSize": "22px"}),
+                        html.Span(f"Liga: {avg_txt}", className="kpi-delta-pos" if better else "kpi-delta-neg"),
+                    ],
+                    className="kpi-value-row",
+                ),
+            ],
+            className="kpi-card",
+        )
+
+    analytics_kpis = html.Div(
+        [
+            _kpi_comp("Conversão de Gols", f"{me_prof['conversao_pct']:.1f}%", f"{lg_prof['conversao_pct']:.1f}%", me_prof["conversao_pct"] >= lg_prof["conversao_pct"]),
+            _kpi_comp("Chutes por Gol", f"{me_prof['chutes_por_gol']:.1f}" if me_prof["chutes_por_gol"] else "—", f"{lg_prof['chutes_por_gol']:.1f}", me_prof["chutes_por_gol"] <= lg_prof["chutes_por_gol"]),
+            _kpi_comp("Gols Pró / Jogo", f"{gp_jogo:.2f}" if gp_jogo else "—", f"{lg_gp_jogo:.2f}", gp_jogo >= lg_gp_jogo),
+            _kpi_comp("Gols Sofridos / Jogo", f"{gc_jogo:.2f}" if gc_jogo else "—", f"{lg_gc_jogo:.2f}", gc_jogo <= lg_gc_jogo),
+            _kpi_comp("Defesas % (Goleiros)", f"{me_prof['defesas_gl_pct']:.1f}%" if me_prof["defesas_gl_pct"] else "—", f"{lg_prof['defesas_gl_pct']:.1f}%", me_prof["defesas_gl_pct"] >= lg_prof["defesas_gl_pct"]),
+        ],
+        className="kpi-grid-5",
+    )
 
     # Agrega todos os clubes da mesma liga
     clubs_agg = (
@@ -637,28 +719,72 @@ def render_club_analytics_view(
     )
     clubs_agg["destaque"] = clubs_agg["clube"].apply(lambda c: selected_club if c == selected_club else "Demais clubes da liga")
 
-    # 1. Gráfico de Barras: Clube vs. Média da Liga
+    # 2. Radar Comparativo: Clube vs. Média da Liga (Ataque, Defesa, Conversão, Precisão, Nota GFR, Elenco)
+    radar_cats = ["Ataque (Gols/J)", "Solidez Defensiva", "Conversão (%)", "Precisão Chute (%)", "Nota Média GFR"]
+    atk_idx = min(100.0, (gp_jogo / max(0.1, lg_gp_jogo)) * 50.0) if lg_gp_jogo else 50.0
+    def_idx = min(100.0, (lg_gc_jogo / max(0.1, gc_jogo)) * 50.0) if (gc_jogo and lg_gc_jogo) else 50.0
+    conv_idx = min(100.0, (me_prof["conversao_pct"] / max(1.0, lg_prof["conversao_pct"])) * 50.0)
+    prec_idx = min(100.0, (me_prof["precisao_chute_pct"] / max(1.0, lg_prof["precisao_chute_pct"])) * 50.0)
     me_row = clubs_agg[clubs_agg["clube"] == selected_club].iloc[0]
-    metrics_labels = ["Nota Média (GFR)", "Idade Média", "% Elenco Base (Sub-20)"]
-    me_vals = [round(float(me_row["nota_media"]), 2), round(float(me_row["idade_media"]), 1), float(me_row["base_pct"])]
-    lg_vals = [round(float(clubs_agg["nota_media"].mean()), 2), round(float(clubs_agg["idade_media"].mean()), 1), round(float(clubs_agg["base_pct"].mean()), 1)]
+    nota_idx = min(100.0, (float(me_row["nota_media"]) / max(1.0, float(clubs_agg["nota_media"].mean()))) * 50.0)
 
-    bar_fig = go.Figure(
-        data=[
-            go.Bar(name=selected_club, x=metrics_labels, y=me_vals, marker_color="#009739", text=me_vals, textposition="outside"),
-            go.Bar(name="Média da Liga", x=metrics_labels, y=lg_vals, marker_color="#94a3b8", text=lg_vals, textposition="outside"),
-        ]
+    r_vals = [round(atk_idx, 1), round(def_idx, 1), round(conv_idx, 1), round(prec_idx, 1), round(nota_idx, 1)]
+    radar_fig = go.Figure()
+    radar_fig.add_trace(
+        go.Scatterpolar(
+            r=[50, 50, 50, 50, 50, 50],
+            theta=radar_cats + [radar_cats[0]],
+            fill="toself",
+            fillcolor="rgba(100,116,139,0.10)",
+            line=dict(color="#64748B", width=1.6, dash="dash"),
+            name="Média da Liga (50)",
+        )
     )
-    bar_fig.update_layout(
-        barmode="group",
-        height=320,
-        margin=dict(l=30, r=20, t=30, b=30),
-        paper_bgcolor="#ffffff",
-        plot_bgcolor="#fafafa",
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+    radar_fig.add_trace(
+        go.Scatterpolar(
+            r=r_vals + [r_vals[0]],
+            theta=radar_cats + [radar_cats[0]],
+            fill="toself",
+            fillcolor="rgba(0,151,57,0.22)",
+            line=dict(color="#009739", width=2.6),
+            name=selected_club,
+        )
+    )
+    radar_fig.update_layout(
+        polar=dict(radialaxis=dict(visible=True, range=[0, 100], showticklabels=False, gridcolor="#e2ebe5")),
+        height=330,
+        margin=dict(l=40, r=40, t=20, b=45),
+        paper_bgcolor="rgba(0,0,0,0)",
+        legend=dict(orientation="h", yanchor="top", y=-0.1, xanchor="center", x=0.5),
     )
 
-    # 2. Scatter Plot: Valor do Elenco (€M) vs. Nota Média na Liga (destacando o clube)
+    # 3. Perfil Defensivo & Origem dos Gols (Diagnóstico Analítico)
+    gols_dentro = int(club_df["gols_dentro_area"].fillna(0).sum()) if "gols_dentro_area" in club_df.columns else 0
+    gols_fora = int(club_df["gols_fora_area"].fillna(0).sum()) if "gols_fora_area" in club_df.columns else 0
+    gols_cab = int(club_df["gols_cabeca"].fillna(0).sum()) if "gols_cabeca" in club_df.columns else 0
+
+    def_diag_card = html.Div(
+        [
+            html.H3([html.Span("/", className="title-slash"), "Diagnóstico Defensivo & Origem de Gols"], className="card-title"),
+            html.Div(
+                [
+                    html.Div([html.Span("Gols sofridos na liga", className="stat-label"), html.Span(str(int(standing_info["gols_contra"])) if standing_info else "—", className="stat-val")], className="stat-row"),
+                    html.Div([html.Span("Média de gols sofridos / jogo", className="stat-label"), html.Span(f"{gc_jogo:.2f} (Liga: {lg_gc_jogo:.2f})", className="stat-val")], className="stat-row"),
+                    html.Div([html.Span("Defesas % dos goleiros", className="stat-label"), html.Span(f"{me_prof['defesas_gl_pct']:.1f}%" if me_prof["defesas_gl_pct"] else "—", className="stat-val")], className="stat-row"),
+                    html.Div([html.Span("Faltas médias por jogador/jogo", className="stat-label"), html.Span(f"{me_prof['faltas_med']:.2f} (Liga: {lg_prof['faltas_med']:.2f})", className="stat-val")], className="stat-row"),
+                    html.Div([html.Span("Precisão de finalização (no alvo)", className="stat-label"), html.Span(f"{me_prof['precisao_chute_pct']:.1f}% (Liga: {lg_prof['precisao_chute_pct']:.1f}%)", className="stat-val")], className="stat-row"),
+                    html.Div([html.Span("Gols marcados (Dentro / Fora / Cabeça)", className="stat-label"), html.Span(f"{gols_dentro} / {gols_fora} / {gols_cab}" if (gols_dentro + gols_fora + gols_cab) > 0 else "Aguardando eventos detalhados", className="stat-val")], className="stat-row"),
+                ]
+            ),
+            html.Div(
+                "ℹ Mapa espacial de 'local do gol sofrido' (canto/área) exige feed de coordenadas x/y por chute (StatsBomb/Opta). Assim que importado via CSV/API de eventos, este painel exibirá o mapa de calor automaticamente.",
+                style={"fontSize": "11.5px", "color": "#5b6e63", "marginTop": "12px", "background": "#f4f8f5", "padding": "9px 11px", "borderRadius": "8px", "borderLeft": "3px solid #009739"},
+            ),
+        ],
+        className="vascout-card",
+    )
+
+    # 4. Scatter Plot: Valor do Elenco (€M) vs. Nota Média na Liga
     scatter_fig = px.scatter(
         clubs_agg,
         x="valor_total_m",
@@ -668,7 +794,7 @@ def render_club_analytics_view(
         hover_name="clube",
         text="clube",
         labels={"valor_total_m": "Valor Total do Elenco (€ Milhões)", "nota_media": "Nota Média (GFR)", "destaque": ""},
-        height=360,
+        height=340,
     )
     scatter_fig.update_traces(textposition="top center", textfont=dict(size=10), marker=dict(size=13, line=dict(width=1.5, color="#ffffff")))
     scatter_fig.add_vline(x=float(clubs_agg["valor_total_m"].mean()), line_dash="dash", line_color="#cbd5e1")
@@ -680,7 +806,7 @@ def render_club_analytics_view(
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
     )
 
-    # 3. Gráfico Gols Pró vs. Gols Contra na Liga (se standings disponível)
+    # 5. Gráfico Gols Pró vs. Gols Contra na Liga
     standings_chart_card = None
     if not league_standings_df.empty:
         st_plot = league_standings_df.copy()
@@ -710,25 +836,31 @@ def render_club_analytics_view(
         )
         standings_chart_card = html.Div(
             [
-                html.H3([html.Span("/", className="title-slash"), "Desempenho na Liga: Ataque vs. Defesa"], className="card-title"),
+                html.H3([html.Span("/", className="title-slash"), "Ataque vs. Defesa na Liga"], className="card-title"),
                 dcc.Graph(figure=goals_fig, config={"displayModeBar": False}),
             ],
             className="vascout-card",
-            style={"marginTop": "18px"},
         )
 
     return html.Div(
         [
             banner,
+            analytics_kpis,
             html.Div(
                 [
                     html.Div(
                         [
-                            html.H3([html.Span("/", className="title-slash"), f"{selected_club} vs. Média da Liga"], className="card-title"),
-                            dcc.Graph(figure=bar_fig, config={"displayModeBar": False}),
+                            html.H3([html.Span("/", className="title-slash"), f"Perfil Comparativo: {selected_club} vs. Média da Liga"], className="card-title"),
+                            dcc.Graph(figure=radar_fig, config={"displayModeBar": False}),
                         ],
                         className="vascout-card",
                     ),
+                    def_diag_card,
+                ],
+                style={"display": "grid", "gridTemplateColumns": "1.1fr 1fr", "gap": "18px", "marginBottom": "18px"},
+            ),
+            html.Div(
+                [
                     html.Div(
                         [
                             html.H3([html.Span("/", className="title-slash"), "Investimento (€M) vs. Nota Média na Liga"], className="card-title"),
@@ -736,9 +868,9 @@ def render_club_analytics_view(
                         ],
                         className="vascout-card",
                     ),
+                    standings_chart_card,
                 ],
-                style={"display": "grid", "gridTemplateColumns": "1fr 1.25fr", "gap": "18px"},
+                style={"display": "grid", "gridTemplateColumns": "1fr 1fr", "gap": "18px"},
             ),
-            standings_chart_card,
         ]
     )
