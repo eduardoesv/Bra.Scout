@@ -211,21 +211,35 @@ def render_clubes_home_view(
         ]
     )
 
-    # 3. Tabela Completa de Clubes com cabeçalhos clicáveis para ordenação
+    # 3. Tabela Completa de Clubes com cabeçalhos limpos e clicáveis (estilo Ranking de Ligas)
     def _sort_th(label: str, col_key: str) -> html.Th:
         is_active = (s_col == col_key)
-        arrow = ("▲" if s_asc else "▼") if is_active else "⇅"
+        arrow = ("▲" if s_asc else "▼") if is_active else "↕"
         return html.Th(
-            html.Button(
+            html.Span(
                 [
                     html.Span(label),
-                    html.Span(f" {arrow}", className="table-sort-arrow"),
+                    html.Span(
+                        arrow,
+                        style={
+                            "marginLeft": "5px",
+                            "fontSize": "10px",
+                            "opacity": "1" if is_active else "0.45",
+                            "color": "#007A2E" if is_active else "inherit",
+                        },
+                    ),
                 ],
-                id={"type": "club-list-sort-btn", "col": col_key},
-                n_clicks=0,
-                className=f"table-sort-btn {'table-sort-btn-active' if is_active else ''}",
-                title=f"Ordenar por {label}",
-            )
+                style={"display": "inline-flex", "alignItems": "center"},
+            ),
+            id={"type": "club-list-sort-btn", "col": col_key},
+            n_clicks=0,
+            className="sortable-th-active" if is_active else "sortable-th",
+            style={
+                "cursor": "pointer",
+                "userSelect": "none",
+                "color": "#007A2E" if is_active else None,
+            },
+            title=f"Ordenar por {label}",
         )
 
     table_rows = []
