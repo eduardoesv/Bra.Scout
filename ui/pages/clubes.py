@@ -897,13 +897,18 @@ def render_club_overview_view(
             className="vascout-card",
         )
 
-    league_row = (
+    top_row = (
         html.Div(
-            [zone_card, league_stats_card],
-            style={"display": "grid", "gridTemplateColumns": "0.95fr 1.25fr", "gap": "18px", "marginTop": "16px", "alignItems": "start"},
+            [zone_card, fixtures_card],
+            style={"display": "grid", "gridTemplateColumns": "1.05fr 1fr", "gap": "18px", "alignItems": "start"},
         )
         if zone_card is not None
-        else html.Div(league_stats_card, style={"marginTop": "16px"})
+        else fixtures_card
+    )
+
+    middle_row = html.Div(
+        [league_stats_card, highlights_card],
+        style={"display": "grid", "gridTemplateColumns": "1.15fr 1fr", "gap": "18px", "marginTop": "16px", "alignItems": "start"},
     )
 
     history_block = (
@@ -915,11 +920,8 @@ def render_club_overview_view(
     return html.Div(
         [
             banner,
-            html.Div(
-                [fixtures_card, highlights_card],
-                style={"display": "grid", "gridTemplateColumns": "1fr 1.15fr", "gap": "18px"},
-            ),
-            league_row,
+            top_row,
+            middle_row,
             history_block,
         ]
     )
