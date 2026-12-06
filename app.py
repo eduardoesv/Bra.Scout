@@ -15,6 +15,7 @@ from analytics.scoring import compute_position_scores
 from config.loader import load_leagues_config, load_positions
 from db.database import Database
 from etl.apifootball_collector import sync_apifootball_league
+from etl.club_league_stats import get_or_fetch_league_club_stats
 from etl.club_rankings import get_or_fetch_club_ranking_profile
 from etl.csv_importer import import_players_from_csv
 from etl.daily_sync import start_daily_sync_background_thread
@@ -1850,11 +1851,12 @@ def render_main_view(
             )
             return title, badge, body
 
-        # Padrão: Visão Geral do Clube (garante últimas 5 partidas incluindo copas)
+        # Padrão: Visão Geral do Clube (garante últimas 5 partidas incluindo copas + estatísticas na liga)
         club_fixtures = db.get_club_fixtures_df(planner_club, limit=5)
         if len(club_fixtures) < 5:
             fetch_club_last_5_all_competitions(db, planner_club, c_liga)
             club_fixtures = db.get_club_fixtures_df(planner_club, limit=5)
+        league_stats_df = get_or_fetch_league_club_stats(db, c_liga)
 
         title = [html.Span("/", className="title-slash"), f"{planner_club} · Visão Geral"]
         body = render_club_overview_view(
@@ -1866,6 +1868,7 @@ def render_main_view(
             club_fixtures_df=club_fixtures,
             use_weighted=use_weighted,
             ranking_profile=ranking_profile,
+            league_stats_df=league_stats_df,
         )
         return title, badge, body
 

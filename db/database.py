@@ -205,6 +205,29 @@ CREATE TABLE IF NOT EXISTS sync_meta (
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS club_league_stats (
+    liga_id TEXT NOT NULL,
+    clube TEXT NOT NULL,
+    matches_sampled INTEGER DEFAULT 0,
+    goals_pg REAL DEFAULT 0,
+    goals_against_pg REAL DEFAULT 0,
+    possession_pct REAL DEFAULT 0,
+    big_chances_pg REAL DEFAULT 0,
+    xg_pg REAL DEFAULT 0,
+    xga_pg REAL DEFAULT 0,
+    shots_pg REAL DEFAULT 0,
+    shots_on_target_pg REAL DEFAULT 0,
+    passes_acc_pg REAL DEFAULT 0,
+    passes_att_pg REAL DEFAULT 0,
+    pass_pct REAL DEFAULT 0,
+    fouls_pg REAL DEFAULT 0,
+    yellow_pg REAL DEFAULT 0,
+    red_pg REAL DEFAULT 0,
+    corners_pg REAL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (liga_id, clube)
+);
 """
 
 
@@ -706,6 +729,56 @@ class Database:
                 }
                 for r in rows
             }
+
+    def upsert_club_league_stats(self, liga_id: str, rows: list[dict[str, Any]]) -> int:
+        if not rows:
+            return 0
+        now = _now_iso()
+        sql = """
+        INSERT INTO club_league_stats (
+            liga_id, clube, matches_sampled,
+            goals_pg, goals_against_pg, possession_pct, big_chances_pg,
+            xg_pg, xga_pg, shots_pg, shots_on_target_pg,
+            passes_acc_pg, passes_att_pg, pass_pct,
+            fouls_pg, yellow_pg, red_pg, corners_pg, updated_at
+        ) VALUES (
+            :liga_id, :clube, :matches_sampled,
+            :goals_pg, :goals_against_pg, :possession_pct, :big_chances_pg,
+            :xg_pg, :xga_pg, :shots_pg, :shots_on_target_pg,
+            :passes_acc_pg, :passes_att_pg, :pass_pct,
+            :fouls_pg, :yellow_pg, :red_pg, :corners_pg, :updated_at
+        )
+        ON CONFLICT(liga_id, clube) DO UPDATE SET
+            matches_sampled = excluded.matches_sampled,
+            goals_pg = excluded.goals_pg,
+            goals_against_pg = excluded.goals_against_pg,
+            possession_pct = excluded.possession_pct,
+            big_chances_pg = excluded.big_chances_pg,
+            xg_pg = excluded.xg_pg,
+            xga_pg = excluded.xga_pg,
+            shots_pg = excluded.shots_pg,
+            shots_on_target_pg = excluded.shots_on_target_pg,
+            passes_acc_pg = excluded.passes_acc_pg,
+            passes_att_pg = excluded.passes_att_pg,
+            pass_pct = excluded.pass_pct,
+            fouls_pg = excluded.fouls_pg,
+            yellow_pg = excluded.yellow_pg,
+            red_pg = excluded.red_pg,
+            corners_pg = excluded.corners_pg,
+            updated_at = excluded.updated_at
+        """
+        payload = [{**r, "liga_id": liga_id, "updated_at": now} for r in rows]
+        with self.connect() as conn:
+            conn.executemany(sql, payload)
+        return len(payload)
+
+    def get_club_league_stats_df(self, liga_id: str) -> pd.DataFrame:
+        with self.connect() as conn:
+            return pd.read_sql_query(
+                "SELECT * FROM club_league_stats WHERE liga_id = ?",
+                conn,
+                params=[liga_id],
+            )
 
     def get_club_fixtures_df(self, clube: str, limit: int = 8) -> pd.DataFrame:
         token = f"%{clube.lower().split()[0]}%"

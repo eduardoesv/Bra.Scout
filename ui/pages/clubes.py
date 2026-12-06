@@ -620,6 +620,130 @@ def _build_club_ranking_history_card(selected_club: str, ranking_profile: dict[s
     )
 
 
+def _build_club_league_stats_card(
+    selected_club: str,
+    league_stats_df: pd.DataFrame | None,
+) -> html.Div:
+    """Card com médias da temporada do clube na liga + posição (#N) entre todos os times da liga."""
+    if league_stats_df is None or league_stats_df.empty:
+        return html.Div(
+            [
+                html.H3([html.Span("/", className="title-slash"), "Estatísticas na Liga (Média / Jogo)"], className="card-title"),
+                html.Div("Sem estatísticas detalhadas disponíveis para esta liga no momento.", style={"fontSize": "13px", "color": "#5b6e63"}),
+            ],
+            className="vascout-card",
+        )
+
+    df = league_stats_df.copy()
+    exact = df[df["clube"].str.lower() == selected_club.lower()]
+    if exact.empty:
+        tok = selected_club.lower().split()[0]
+        exact = df[df["clube"].str.lower().str.contains(tok, na=False)]
+    if exact.empty:
+        return html.Div(
+            [
+                html.H3([html.Span("/", className="title-slash"), "Estatísticas na Liga (Média / Jogo)"], className="card-title"),
+                html.Div(f"Estatísticas detalhadas ainda não sincronizadas para {selected_club}.", style={"fontSize": "13px", "color": "#5b6e63"}),
+            ],
+            className="vascout-card",
+        )
+
+    me = exact.iloc[0]
+    total_teams = len(df)
+    n_games = int(me.get("matches_sampled") or 0)
+
+    def _rank_of(col: str, higher_is_better: bool = True) -> int:
+        s = pd.to_numeric(df[col], errors="coerce")
+        ranks = s.rank(ascending=not higher_is_better, method="min")
+        val = ranks.loc[me.name]
+        return int(val) if pd.notna(val) else total_teams
+
+    def _rank_pill(rk: int) -> html.Span:
+        if rk <= max(3, int(total_teams * 0.25)):
+            bg, fg = "#e6f6ec", "#007A2E"
+        elif rk >= max(total_teams - 4, int(total_teams * 0.75)):
+            bg, fg = "#fef2f2", "#b91c1c"
+        else:
+            bg, fg = "#f1f5f9", "#475569"
+        return html.Span(
+            f"#{rk}",
+            style={
+                "fontSize": "11px",
+                "fontWeight": "800",
+                "padding": "2px 7px",
+                "borderRadius": "999px",
+                "background": bg,
+                "color": fg,
+                "minWidth": "30px",
+                "textAlign": "center",
+                "display": "inline-block",
+            },
+            title=f"{rk}º de {total_teams} clubes na liga",
+        )
+
+    p_acc = int(round(float(me.get("passes_acc_pg") or 0)))
+    p_att = int(round(float(me.get("passes_att_pg") or 0)))
+
+    metrics_spec = [
+        ("Média de gols por partida", f"{float(me['goals_pg']):.2f}", _rank_of("goals_pg", True)),
+        ("Média de gols sofridos por partida", f"{float(me['goals_against_pg']):.2f}", _rank_of("goals_against_pg", False)),
+        ("Média de posse de bola", f"{float(me['possession_pct']):.1f}%", _rank_of("possession_pct", True)),
+        ("Média de chances claras", f"{float(me['big_chances_pg']):.2f}", _rank_of("big_chances_pg", True)),
+        ("Média de xG por partida", f"{float(me['xg_pg']):.2f}", _rank_of("xg_pg", True)),
+        ("Média de xG contra por partida", f"{float(me['xga_pg']):.2f}", _rank_of("xga_pg", False)),
+        ("Média de finalizações", f"{float(me['shots_pg']):.1f}", _rank_of("shots_pg", True)),
+        ("Média de finalizações no alvo", f"{float(me['shots_on_target_pg']):.1f}", _rank_of("shots_on_target_pg", True)),
+        ("Passes certos / tentados", f"({p_acc}/{p_att})", _rank_of("passes_acc_pg", True)),
+        ("Média de precisão dos passes", f"{float(me['pass_pct']):.1f}%", _rank_of("pass_pct", True)),
+        ("Média de faltas", f"{float(me['fouls_pg']):.1f}", _rank_of("fouls_pg", False)),
+        ("Média de cartões amarelos", f"{float(me['yellow_pg']):.2f}", _rank_of("yellow_pg", False)),
+        ("Média de cartões vermelhos", f"{float(me['red_pg']):.2f}", _rank_of("red_pg", False)),
+        ("Média de escanteios", f"{float(me['corners_pg']):.1f}", _rank_of("corners_pg", True)),
+    ]
+
+    rows = [
+        html.Div(
+            [
+                html.Span(lbl, style={"fontSize": "12.5px", "color": "#334155", "fontWeight": "600"}),
+                html.Div(
+                    [
+                        html.Span(val_str, style={"fontSize": "13px", "fontWeight": "800", "color": "#0f1f17"}),
+                        _rank_pill(rk),
+                    ],
+                    style={"display": "flex", "alignItems": "center", "gap": "8px"},
+                ),
+            ],
+            style={
+                "display": "flex",
+                "justifyContent": "space-between",
+                "alignItems": "center",
+                "padding": "6px 10px",
+                "borderBottom": "1px solid #eef2ef",
+                "gap": "8px",
+            },
+        )
+        for lbl, val_str, rk in metrics_spec
+    ]
+
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.H3(
+                        [html.Span("/", className="title-slash"), "Estatísticas na Liga (Média / Jogo)"],
+                        className="card-title",
+                        style={"marginBottom": "0"},
+                    ),
+                    html.Span(f"{n_games} jogos · #pos na liga ({total_teams} times)", className="meta-chip", style={"fontSize": "11px"}),
+                ],
+                style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "flexWrap": "wrap", "gap": "8px", "marginBottom": "10px"},
+            ),
+            html.Div(rows, style={"display": "grid", "gridTemplateColumns": "1fr 1fr", "columnGap": "14px"}),
+        ],
+        className="vascout-card",
+    )
+
+
 def render_club_overview_view(
     club_df: pd.DataFrame,
     selected_club: str,
@@ -629,13 +753,15 @@ def render_club_overview_view(
     club_fixtures_df: pd.DataFrame,
     use_weighted: bool = True,
     ranking_profile: dict[str, Any] | None = None,
+    league_stats_df: pd.DataFrame | None = None,
 ) -> html.Div:
-    """Sub-página 1 do Clube: Visão Geral do momento, histórico no ranking, últimas partidas, tabela e destaques."""
+    """Sub-página 1 do Clube: Visão Geral (Partidas/Destaques -> Tabela + Estatísticas na Liga -> Histórico no Ranking)."""
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
     banner = render_club_header_banner(
         club_df, selected_club, club_logo_url, standing_info, use_weighted, ranking_profile=ranking_profile
     )
     ranking_history_card = _build_club_ranking_history_card(selected_club, ranking_profile)
+    league_stats_card = _build_club_league_stats_card(selected_club, league_stats_df)
 
     # 1. Últimas 5 partidas do clube (incluindo copas nacionais e internacionais)
     match_cards = []
@@ -769,18 +895,32 @@ def render_club_overview_view(
                 ),
             ],
             className="vascout-card",
-            style={"marginTop": "16px"},
         )
+
+    league_row = (
+        html.Div(
+            [zone_card, league_stats_card],
+            style={"display": "grid", "gridTemplateColumns": "0.95fr 1.25fr", "gap": "18px", "marginTop": "16px", "alignItems": "start"},
+        )
+        if zone_card is not None
+        else html.Div(league_stats_card, style={"marginTop": "16px"})
+    )
+
+    history_block = (
+        html.Div(ranking_history_card, style={"marginTop": "16px"})
+        if ranking_history_card is not None
+        else None
+    )
 
     return html.Div(
         [
             banner,
-            ranking_history_card,
             html.Div(
                 [fixtures_card, highlights_card],
                 style={"display": "grid", "gridTemplateColumns": "1fr 1.15fr", "gap": "18px"},
             ),
-            zone_card,
+            league_row,
+            history_block,
         ]
     )
 
