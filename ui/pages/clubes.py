@@ -808,14 +808,27 @@ def render_club_overview_view(
         a_team = str(f.get("away_team") or "")
         is_home = selected_club.lower().split()[0] in h_team.lower()
         res_badge = html.Span("")
+        score_style = {
+            "fontSize": "12px",
+            "fontWeight": "800",
+            "padding": "3px 10px",
+            "borderRadius": "999px",
+            "whiteSpace": "nowrap",
+            "background": "#f1f5f9",
+            "color": "#475569",
+            "border": "1px solid #cbd5e1",
+        }
         if pd.notna(h_s) and pd.notna(a_s):
             my_g, opp_g = (int(h_s), int(a_s)) if is_home else (int(a_s), int(h_s))
             if my_g > opp_g:
                 res_badge = html.Span("V", className="kpi-delta-pos", style={"padding": "2px 7px"})
+                score_style.update({"background": "#e6f6ec", "color": "#007A2E", "border": "1px solid rgba(0, 151, 57, 0.30)"})
             elif my_g < opp_g:
                 res_badge = html.Span("D", className="kpi-delta-neg", style={"padding": "2px 7px"})
+                score_style.update({"background": "#fef2f2", "color": "#b91c1c", "border": "1px solid rgba(185, 28, 28, 0.28)"})
             else:
                 res_badge = html.Span("E", className="meta-chip", style={"padding": "2px 7px"})
+                score_style.update({"background": "#f1f5f9", "color": "#475569", "border": "1px solid #cbd5e1"})
 
         comp_label = str(f.get("competition_name") or "").strip()
         meta_txt = f"{str(f.get('match_date', ''))[:10]}" + (f" · {comp_label}" if comp_label else f" · {f.get('status', '')}")
@@ -859,8 +872,7 @@ def render_club_overview_view(
                             ),
                             html.Span(
                                 f"{'—' if pd.isna(h_s) else int(h_s)} x {'—' if pd.isna(a_s) else int(a_s)}",
-                                className="nota-pill nota-pill-highlight",
-                                style={"fontSize": "12px", "padding": "2px 9px", "whiteSpace": "nowrap"},
+                                style=score_style,
                             ),
                             html.Div(
                                 [
