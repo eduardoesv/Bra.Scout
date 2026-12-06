@@ -251,6 +251,20 @@ class Database:
                 conn.execute("ALTER TABLE clubs ADD COLUMN world_rank INTEGER")
             if "world_points" not in c_cols:
                 conn.execute("ALTER TABLE clubs ADD COLUMN world_points INTEGER")
+            if "fdb_url" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN fdb_url TEXT")
+            if "continental_rank" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN continental_rank INTEGER")
+            if "continental_label" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN continental_label TEXT")
+            if "national_rank" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN national_rank INTEGER")
+            if "national_label" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN national_label TEXT")
+            if "ranking_history_json" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN ranking_history_json TEXT")
+            if "ranking_profile_updated_at" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN ranking_profile_updated_at TEXT")
             f_cols = {r["name"] for r in conn.execute("PRAGMA table_info(league_fixtures)").fetchall()}
             if "competition_name" not in f_cols:
                 conn.execute("ALTER TABLE league_fixtures ADD COLUMN competition_name TEXT")
@@ -605,7 +619,7 @@ class Database:
             return {str(r["clube"]): str(r["logo_url"]) for r in rows}
 
     def update_club_world_rankings(self, rankings: list[dict[str, Any]]) -> int:
-        """Atualiza posição e pontuação mundial (FootballDatabase) na tabela clubs."""
+        """Atualiza posição, pontuação mundial e URL do perfil (FootballDatabase) na tabela clubs."""
         if not rankings:
             return 0
         now = _now_iso()
@@ -613,6 +627,7 @@ class Database:
         UPDATE clubs
         SET world_rank = :world_rank,
             world_points = :world_points,
+            fdb_url = COALESCE(:fdb_url, fdb_url),
             updated_at = :updated_at
         WHERE clube = :clube
         """
@@ -621,6 +636,7 @@ class Database:
                 "clube": str(r["clube"]),
                 "world_rank": int(r["world_rank"]) if r.get("world_rank") is not None else None,
                 "world_points": int(r["world_points"]) if r.get("world_points") is not None else None,
+                "fdb_url": str(r["fdb_url"]) if r.get("fdb_url") else None,
                 "updated_at": now,
             }
             for r in rankings
@@ -628,6 +644,54 @@ class Database:
         with self.connect() as conn:
             cur = conn.executemany(sql, rows)
             return int(cur.rowcount or 0)
+
+    def get_club_ranking_profile(self, clube: str) -> dict[str, Any] | None:
+        """Retorna dados de ranking (Mundial/Continental/Nacional + histórico) de um clube."""
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT clube, world_rank, world_points, fdb_url,
+                       continental_rank, continental_label,
+                       national_rank, national_label,
+                       ranking_history_json, ranking_profile_updated_at
+                FROM clubs
+                WHERE clube = ?
+                """,
+                (clube,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def save_club_ranking_profile(self, clube: str, profile: dict[str, Any]) -> None:
+        """Salva cache local de rankings detalhados e histórico mensal do clube."""
+        now = _now_iso()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE clubs
+                SET world_rank = COALESCE(?, world_rank),
+                    world_points = COALESCE(?, world_points),
+                    continental_rank = ?,
+                    continental_label = ?,
+                    national_rank = ?,
+                    national_label = ?,
+                    ranking_history_json = ?,
+                    ranking_profile_updated_at = ?,
+                    updated_at = ?
+                WHERE clube = ?
+                """,
+                (
+                    profile.get("world_rank"),
+                    profile.get("world_points"),
+                    profile.get("continental_rank"),
+                    profile.get("continental_label"),
+                    profile.get("national_rank"),
+                    profile.get("national_label"),
+                    profile.get("ranking_history_json"),
+                    now,
+                    now,
+                    clube,
+                ),
+            )
 
     def get_club_world_rankings(self) -> dict[str, dict[str, int | None]]:
         """Retorna {clube: {'world_rank': int|None, 'world_points': int|None}}."""

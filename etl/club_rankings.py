@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -11,7 +13,30 @@ from bs4 import BeautifulSoup
 from db.database import Database
 
 
+FOOTBALLDATABASE_BASE = "https://footballdatabase.com"
 FOOTBALLDATABASE_URL = "https://footballdatabase.com/ranking/world/{page}"
+
+_CONTINENT_PT: dict[str, str] = {
+    "europe": "Europa",
+    "south america": "América do Sul",
+    "north america": "América do Norte",
+    "africa": "África",
+    "asia": "Ásia",
+    "oceania": "Oceania",
+}
+
+_COUNTRY_PT: dict[str, str] = {
+    "brazil": "Brasil",
+    "spain": "Espanha",
+    "england": "Inglaterra",
+    "italy": "Itália",
+    "germany": "Alemanha",
+    "france": "França",
+    "portugal": "Portugal",
+    "netherlands": "Holanda",
+    "argentina": "Argentina",
+    "belgium": "Bélgica",
+}
 
 # Mapeamento liga_id -> país esperado na tabela do FootballDatabase
 LIGA_TO_COUNTRY: dict[str, str] = {
@@ -258,14 +283,17 @@ def fetch_footballdatabase_world_rankings(max_pages: int = 24, timeout: float = 
                 if not rank_txt.isdigit() or not pts_txt.isdigit():
                     continue
 
-                # Extrai nome do clube e país da célula 2
+                # Extrai nome do clube, URL do perfil e país da célula 2
                 club_cell = tds[1]
                 links = club_cell.find_all("a")
+                fdb_href = None
                 if len(links) >= 2:
                     club_name = links[0].get_text(" ", strip=True)
+                    fdb_href = str(links[0].get("href") or "").strip() or None
                     country = links[-1].get_text(" ", strip=True).lower()
                 elif len(links) == 1:
                     club_name = links[0].get_text(" ", strip=True)
+                    fdb_href = str(links[0].get("href") or "").strip() or None
                     rest = club_cell.get_text(" ", strip=True).replace(club_name, "").strip()
                     country = rest.lower()
                 else:
@@ -282,6 +310,7 @@ def fetch_footballdatabase_world_rankings(max_pages: int = 24, timeout: float = 
                         "club": club_name,
                         "country": country,
                         "points": int(pts_txt),
+                        "fdb_url": fdb_href,
                         "norm": _norm_club(club_name),
                         "core": _core_tokens(_norm_club(club_name)),
                     }
@@ -362,6 +391,7 @@ def sync_club_world_rankings(db: Database, max_pages: int = 24) -> dict[str, Any
                     "clube": cname,
                     "world_rank": match["rank"],
                     "world_points": match["points"],
+                    "fdb_url": match.get("fdb_url"),
                 }
             )
 
@@ -371,6 +401,128 @@ def sync_club_world_rankings(db: Database, max_pages: int = 24) -> dict[str, Any
         "club_rankings_total_clubs": len(db_clubs),
         "club_rankings_matched": matched,
     }
+
+
+def fetch_club_ranking_profile(fdb_url: str, timeout: float = 12.0) -> dict[str, Any] | None:
+    """
+    Coleta do perfil do clube no FootballDatabase:
+    - Ranking Mundial, Continental e Nacional
+    - Série histórica mensal (Date, Points, Ranking) desde 2010
+    """
+    if not fdb_url:
+        return None
+    full_url = fdb_url if fdb_url.startswith("http") else f"{FOOTBALLDATABASE_BASE}{fdb_url}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) BraScout/1.0",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    try:
+        resp = httpx.get(full_url, follow_redirects=True, timeout=timeout, headers=headers)
+        if resp.status_code != 200:
+            return None
+    except Exception:
+        return None
+
+    html_txt = resp.text
+    soup = BeautifulSoup(html_txt, "lxml")
+
+    world_rank: int | None = None
+    continental_rank: int | None = None
+    continental_label: str | None = None
+    national_rank: int | None = None
+    national_label: str | None = None
+
+    for raw in soup.find_all(string=re.compile(r"Ranking:\s*\d+", re.I)):
+        txt = str(raw).strip()
+        m = re.match(r"^([A-Za-z\s\-]+?)\s+Ranking:\s*(\d+)$", txt, re.I)
+        if not m:
+            continue
+        scope = m.group(1).strip()
+        scope_low = scope.lower()
+        val = int(m.group(2))
+        if scope_low == "world":
+            world_rank = val
+        elif scope_low in _CONTINENT_PT:
+            continental_rank = val
+            continental_label = _CONTINENT_PT[scope_low]
+        else:
+            national_rank = val
+            national_label = _COUNTRY_PT.get(scope_low, scope)
+
+    # Série histórica embutida no amCharts: {Date: new Date('2010-02-01'), Points:1915, Ranking:1}
+    pts_matches = re.findall(
+        r"Date:\s*new Date\('([^']+)'\)\s*,\s*Points:\s*(\d+)\s*,\s*Ranking:\s*(\d+)",
+        html_txt,
+    )
+    history = [
+        {"date": d, "points": int(p), "rank": int(r)}
+        for d, p, r in pts_matches
+    ]
+    latest_points = history[-1]["points"] if history else None
+    if world_rank is None and history:
+        world_rank = history[-1]["rank"]
+
+    return {
+        "world_rank": world_rank,
+        "world_points": latest_points,
+        "continental_rank": continental_rank,
+        "continental_label": continental_label,
+        "national_rank": national_rank,
+        "national_label": national_label,
+        "ranking_history_json": json.dumps(history, ensure_ascii=False),
+        "history": history,
+    }
+
+
+def get_or_fetch_club_ranking_profile(db: Database, clube: str, max_age_days: int = 7) -> dict[str, Any] | None:
+    """
+    Retorna o perfil de ranking do clube (Mundial/Continental/Nacional + histórico).
+    Usa cache SQLite local; se ainda não foi baixado (ou venceu), busca sob demanda no FootballDatabase.
+    """
+    cached = db.get_club_ranking_profile(clube)
+    if not cached:
+        return None
+
+    hist_raw = cached.get("ranking_history_json")
+    updated_raw = cached.get("ranking_profile_updated_at")
+    is_fresh = False
+    if hist_raw and updated_raw:
+        try:
+            dt = datetime.fromisoformat(str(updated_raw))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            is_fresh = (datetime.now(timezone.utc) - dt) < timedelta(days=max_age_days)
+        except Exception:
+            is_fresh = False
+
+    if is_fresh and hist_raw:
+        try:
+            cached["history"] = json.loads(hist_raw)
+        except Exception:
+            cached["history"] = []
+        return cached
+
+    fdb_url = cached.get("fdb_url")
+    if not fdb_url:
+        cached["history"] = []
+        return cached
+
+    fetched = fetch_club_ranking_profile(str(fdb_url))
+    if fetched:
+        db.save_club_ranking_profile(clube, fetched)
+        merged = dict(cached)
+        merged.update(fetched)
+        return merged
+
+    # Fallback para cache antigo se a requisição falhar
+    if hist_raw:
+        try:
+            cached["history"] = json.loads(hist_raw)
+        except Exception:
+            cached["history"] = []
+    else:
+        cached["history"] = []
+    return cached
 
 
 if __name__ == "__main__":

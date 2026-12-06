@@ -319,6 +319,7 @@ def render_club_header_banner(
     club_logo_url: str | None,
     standing_info: dict[str, Any] | None,
     use_weighted: bool = True,
+    ranking_profile: dict[str, Any] | None = None,
 ) -> html.Div:
     """Cabeçalho compacto comum às 4 sub-páginas dentro de um clube específico."""
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
@@ -340,6 +341,64 @@ def render_club_header_banner(
             className="meta-chip meta-chip-gfr",
         )
 
+    ranking_badges = []
+    if ranking_profile:
+        w_rk = ranking_profile.get("world_rank")
+        w_pts = ranking_profile.get("world_points")
+        c_rk = ranking_profile.get("continental_rank")
+        c_lbl = ranking_profile.get("continental_label") or "Continental"
+        n_rk = ranking_profile.get("national_rank")
+        n_lbl = ranking_profile.get("national_label") or "Nacional"
+        if w_rk is not None:
+            pts_str = f" ({int(w_pts):,} pts)".replace(",", ".") if w_pts is not None else ""
+            ranking_badges.append(
+                html.Span(
+                    f"🌍 Mundial: #{int(w_rk)}{pts_str}",
+                    style={
+                        "fontSize": "11.5px",
+                        "fontWeight": "800",
+                        "color": "#ffffff",
+                        "background": "#0f2e1d",
+                        "padding": "3px 9px",
+                        "borderRadius": "6px",
+                    },
+                )
+            )
+        if c_rk is not None:
+            ranking_badges.append(
+                html.Span(
+                    f"🏆 {c_lbl}: #{int(c_rk)}",
+                    style={
+                        "fontSize": "11.5px",
+                        "fontWeight": "700",
+                        "color": "#ffffff",
+                        "background": "#334155",
+                        "padding": "3px 9px",
+                        "borderRadius": "6px",
+                    },
+                )
+            )
+        if n_rk is not None:
+            ranking_badges.append(
+                html.Span(
+                    f"📍 {n_lbl}: #{int(n_rk)}",
+                    style={
+                        "fontSize": "11.5px",
+                        "fontWeight": "700",
+                        "color": "#ffffff",
+                        "background": "#007A2E",
+                        "padding": "3px 9px",
+                        "borderRadius": "6px",
+                    },
+                )
+            )
+
+    ranking_row = (
+        html.Div(ranking_badges, style={"display": "flex", "flexWrap": "wrap", "gap": "6px", "marginTop": "6px"})
+        if ranking_badges
+        else None
+    )
+
     return html.Div(
         [
             html.Div(
@@ -355,6 +414,7 @@ def render_club_header_banner(
                                 ],
                                 style={"marginTop": "2px"},
                             ),
+                            ranking_row,
                             html.Div(
                                 [
                                     standing_chip,
@@ -387,6 +447,165 @@ def render_club_header_banner(
     )
 
 
+def _build_club_ranking_history_card(selected_club: str, ranking_profile: dict[str, Any] | None) -> html.Div | None:
+    """Card com posições Mundial/Continental/Nacional e gráfico dual-axis (Pontos vs. Ranking ao longo do tempo)."""
+    if not ranking_profile:
+        return None
+    history = ranking_profile.get("history") or []
+    if not history:
+        return None
+
+    dates = [h["date"] for h in history]
+    points = [h["points"] for h in history]
+    ranks = [h["rank"] for h in history]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=dates,
+            y=points,
+            name="Pontos",
+            mode="lines",
+            line={"color": "#1e293b", "width": 2.3},
+            yaxis="y1",
+            hovertemplate="<b>%{y:,.0f} pts</b><extra>Pontos</extra>",
+        )
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=dates,
+            y=ranks,
+            name="Ranking Mundial",
+            mode="lines",
+            line={"color": "#f59e0b", "width": 2.1},
+            yaxis="y2",
+            hovertemplate="<b>#%{y}</b><extra>Ranking Mundial</extra>",
+        )
+    )
+
+    max_rk = max(ranks) if ranks else 100
+    min_rk = min(ranks) if ranks else 1
+    rk_top = max(0, min_rk - max(1, int((max_rk - min_rk) * 0.08)))
+    rk_bottom = max_rk + max(2, int((max_rk - min_rk) * 0.08))
+
+    fig.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="#ffffff",
+        height=340,
+        margin={"l": 52, "r": 52, "t": 34, "b": 24},
+        hovermode="x unified",
+        legend={
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "left",
+            "x": 0,
+            "font": {"size": 12, "color": "#1f2937"},
+        },
+        xaxis={
+            "showgrid": True,
+            "gridcolor": "#eef2ef",
+            "rangeselector": {
+                "buttons": [
+                    {"count": 1, "label": "1A", "step": "year", "stepmode": "backward"},
+                    {"count": 3, "label": "3A", "step": "year", "stepmode": "backward"},
+                    {"count": 5, "label": "5A", "step": "year", "stepmode": "backward"},
+                    {"step": "all", "label": "Tudo"},
+                ],
+                "bgcolor": "#f1f5f3",
+                "activecolor": "#009739",
+                "font": {"size": 11, "color": "#0f1f17"},
+                "x": 1,
+                "xanchor": "right",
+                "y": 1.12,
+            },
+            "rangeslider": {"visible": True, "thickness": 0.08, "bgcolor": "#f4f7f5"},
+            "type": "date",
+        },
+        yaxis={
+            "title": {"text": "Pontos", "font": {"size": 11.5, "color": "#1e293b"}},
+            "tickfont": {"size": 11, "color": "#1e293b"},
+            "showgrid": True,
+            "gridcolor": "#eef2ef",
+        },
+        yaxis2={
+            "title": {"text": "Ranking Mundial", "font": {"size": 11.5, "color": "#d97706"}},
+            "tickfont": {"size": 11, "color": "#d97706"},
+            "overlaying": "y",
+            "side": "right",
+            "range": [rk_bottom, rk_top],
+            "showgrid": False,
+        },
+    )
+
+    w_rk = ranking_profile.get("world_rank")
+    w_pts = ranking_profile.get("world_points")
+    c_rk = ranking_profile.get("continental_rank")
+    c_lbl = ranking_profile.get("continental_label") or "Continental"
+    n_rk = ranking_profile.get("national_rank")
+    n_lbl = ranking_profile.get("national_label") or "Nacional"
+    best_rk = min(ranks)
+    peak_pts = max(points)
+
+    summary_cards = html.Div(
+        [
+            html.Div(
+                [
+                    html.Div("Ranking Mundial", style={"fontSize": "11px", "color": "#5b6e63", "fontWeight": "700", "textTransform": "uppercase"}),
+                    html.Div(f"#{int(w_rk)}" if w_rk is not None else "—", style={"fontSize": "22px", "fontWeight": "900", "color": "#0f1f17"}),
+                    html.Div(f"{int(w_pts):,} pts".replace(",", ".") if w_pts is not None else "—", style={"fontSize": "11.5px", "color": "#007A2E", "fontWeight": "700"}),
+                ],
+                style={"flex": "1", "minWidth": "130px", "padding": "10px 14px", "borderRadius": "10px", "background": "#f6faf7", "border": "1px solid #dce5df"},
+            ),
+            html.Div(
+                [
+                    html.Div(f"Ranking {c_lbl}", style={"fontSize": "11px", "color": "#5b6e63", "fontWeight": "700", "textTransform": "uppercase"}),
+                    html.Div(f"#{int(c_rk)}" if c_rk is not None else "—", style={"fontSize": "22px", "fontWeight": "900", "color": "#0f1f17"}),
+                    html.Div("Posição continental", style={"fontSize": "11px", "color": "#64748b"}),
+                ],
+                style={"flex": "1", "minWidth": "130px", "padding": "10px 14px", "borderRadius": "10px", "background": "#f8fafc", "border": "1px solid #e2e8f0"},
+            ),
+            html.Div(
+                [
+                    html.Div(f"Ranking {n_lbl}", style={"fontSize": "11px", "color": "#5b6e63", "fontWeight": "700", "textTransform": "uppercase"}),
+                    html.Div(f"#{int(n_rk)}" if n_rk is not None else "—", style={"fontSize": "22px", "fontWeight": "900", "color": "#007A2E"}),
+                    html.Div("Posição nacional", style={"fontSize": "11px", "color": "#64748b"}),
+                ],
+                style={"flex": "1", "minWidth": "130px", "padding": "10px 14px", "borderRadius": "10px", "background": "#f6faf7", "border": "1px solid #dce5df"},
+            ),
+            html.Div(
+                [
+                    html.Div("Melhor Marca Histórica", style={"fontSize": "11px", "color": "#5b6e63", "fontWeight": "700", "textTransform": "uppercase"}),
+                    html.Div(f"#{int(best_rk)}", style={"fontSize": "22px", "fontWeight": "900", "color": "#d97706"}),
+                    html.Div(f"Pico: {int(peak_pts):,} pts".replace(",", "."), style={"fontSize": "11.5px", "color": "#64748b", "fontWeight": "600"}),
+                ],
+                style={"flex": "1", "minWidth": "130px", "padding": "10px 14px", "borderRadius": "10px", "background": "#fffbeb", "border": "1px solid #fde68a"},
+            ),
+        ],
+        style={"display": "flex", "gap": "12px", "flexWrap": "wrap", "marginBottom": "12px"},
+    )
+
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.H3(
+                        [html.Span("/", className="title-slash"), f"Histórico no Ranking Mundial · {selected_club}"],
+                        className="card-title",
+                        style={"marginBottom": "0"},
+                    ),
+                    html.Span("Fonte: FootballDatabase (2010–2026)", className="meta-chip", style={"fontSize": "11px"}),
+                ],
+                style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "flexWrap": "wrap", "gap": "8px", "marginBottom": "12px"},
+            ),
+            summary_cards,
+            dcc.Graph(figure=fig, config={"displayModeBar": False}, style={"width": "100%"}),
+        ],
+        className="vascout-card",
+        style={"marginBottom": "16px"},
+    )
+
+
 def render_club_overview_view(
     club_df: pd.DataFrame,
     selected_club: str,
@@ -395,10 +614,14 @@ def render_club_overview_view(
     league_standings_df: pd.DataFrame,
     club_fixtures_df: pd.DataFrame,
     use_weighted: bool = True,
+    ranking_profile: dict[str, Any] | None = None,
 ) -> html.Div:
-    """Sub-página 1 do Clube: Visão Geral do momento, últimas partidas, tabela e destaques."""
+    """Sub-página 1 do Clube: Visão Geral do momento, histórico no ranking, últimas partidas, tabela e destaques."""
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
-    banner = render_club_header_banner(club_df, selected_club, club_logo_url, standing_info, use_weighted)
+    banner = render_club_header_banner(
+        club_df, selected_club, club_logo_url, standing_info, use_weighted, ranking_profile=ranking_profile
+    )
+    ranking_history_card = _build_club_ranking_history_card(selected_club, ranking_profile)
 
     # 1. Últimas 5 partidas do clube (incluindo copas nacionais e internacionais)
     match_cards = []
@@ -538,6 +761,7 @@ def render_club_overview_view(
     return html.Div(
         [
             banner,
+            ranking_history_card,
             html.Div(
                 [fixtures_card, highlights_card],
                 style={"display": "grid", "gridTemplateColumns": "1fr 1.15fr", "gap": "18px"},
@@ -555,13 +779,16 @@ def render_club_squad_stats_view(
     category_group: str = "resumo",
     use_weighted: bool = True,
     show_youth: bool = True,
+    ranking_profile: dict[str, Any] | None = None,
 ) -> html.Div:
     """Sub-página 2 do Clube: Elenco — Estatísticas completas dos jogadores do clube + toggle Base."""
     filtered_df = club_df.copy()
     if not show_youth and not filtered_df.empty:
         filtered_df = filtered_df[~filtered_df["idade"].apply(is_youth_player)]
 
-    banner = render_club_header_banner(filtered_df, selected_club, club_logo_url, standing_info, use_weighted)
+    banner = render_club_header_banner(
+        filtered_df, selected_club, club_logo_url, standing_info, use_weighted, ranking_profile=ranking_profile
+    )
     if filtered_df.empty:
         return html.Div([banner, html.Div("Nenhum jogador cadastrado para este filtro.", className="vascout-card")])
 
@@ -685,9 +912,12 @@ def render_club_analytics_view(
     club_logo_url: str | None,
     standing_info: dict[str, Any] | None,
     use_weighted: bool = True,
+    ranking_profile: dict[str, Any] | None = None,
 ) -> html.Div:
     """Sub-página 4 do Clube: Perfil Analítico Completo (Efetividade de Ataque, Defesa e Média da Liga)."""
-    banner = render_club_header_banner(club_df, selected_club, club_logo_url, standing_info, use_weighted)
+    banner = render_club_header_banner(
+        club_df, selected_club, club_logo_url, standing_info, use_weighted, ranking_profile=ranking_profile
+    )
     if club_df.empty or league_players_df.empty:
         return html.Div([banner, html.Div("Dados insuficientes para análise comparativa.", className="vascout-card")])
 

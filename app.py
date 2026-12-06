@@ -15,6 +15,7 @@ from analytics.scoring import compute_position_scores
 from config.loader import load_leagues_config, load_positions
 from db.database import Database
 from etl.apifootball_collector import sync_apifootball_league
+from etl.club_rankings import get_or_fetch_club_ranking_profile
 from etl.csv_importer import import_players_from_csv
 from etl.daily_sync import start_daily_sync_background_thread
 from etl.espn_collector import fetch_club_last_5_all_competitions
@@ -1772,6 +1773,7 @@ def render_main_view(
         # Dentro de um Clube Específico
         club_df = all_scored[all_scored["clube"] == planner_club].copy()
         club_logo = db.get_club_logo(planner_club)
+        ranking_profile = get_or_fetch_club_ranking_profile(db, planner_club)
         c_liga = str(club_df.iloc[0]["liga_id"]) if not club_df.empty else "BRA_1"
         st_df = db.get_standings_df(c_liga)
         standing_info = None
@@ -1790,6 +1792,7 @@ def render_main_view(
                 category_group=club_squad_cat,
                 use_weighted=use_weighted,
                 show_youth=bool(club_show_youth),
+                ranking_profile=ranking_profile,
             )
             return title, badge, body
 
@@ -1801,7 +1804,9 @@ def render_main_view(
                 for i in items_list
                 if i.get("custom_pos")
             }
-            banner = render_club_header_banner(club_df, planner_club, club_logo, standing_info, use_weighted)
+            banner = render_club_header_banner(
+                club_df, planner_club, club_logo, standing_info, use_weighted, ranking_profile=ranking_profile
+            )
             planner_body = render_planejador_view(
                 all_scored_df=all_scored,
                 selected_club=planner_club,
@@ -1841,6 +1846,7 @@ def render_main_view(
                 club_logo_url=club_logo,
                 standing_info=standing_info,
                 use_weighted=use_weighted,
+                ranking_profile=ranking_profile,
             )
             return title, badge, body
 
@@ -1859,6 +1865,7 @@ def render_main_view(
             league_standings_df=st_df,
             club_fixtures_df=club_fixtures,
             use_weighted=use_weighted,
+            ranking_profile=ranking_profile,
         )
         return title, badge, body
 
