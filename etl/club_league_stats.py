@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+import threading
 from typing import Any
 
 import httpx
@@ -9,6 +10,10 @@ import pandas as pd
 
 from db.database import Database
 from etl.espn_collector import ESPN_LEAGUE_SLUGS
+
+
+_inflight_leagues: set[str] = set()
+_inflight_lock = threading.Lock()
 
 
 def _parse_float(val: Any) -> float:
@@ -273,20 +278,60 @@ def sync_league_club_stats(
     return db.get_club_league_stats_df(liga_id)
 
 
-def get_or_fetch_league_club_stats(db: Database, liga_id: str, max_age_hours: int = 24) -> pd.DataFrame:
+def get_or_fetch_league_club_stats(
+    db: Database,
+    liga_id: str,
+    max_age_hours: int = 24,
+    blocking: bool = False,
+) -> pd.DataFrame:
     """
-    Retorna as estatísticas médias por partida de todos os clubes da liga (com cache SQLite de 24h).
+    Retorna as estatísticas médias por partida de todos os clubes da liga (cache SQLite de 24h).
+    Com blocking=False (padrão na UI), retorna imediatamente do SQLite e dispara atualização em background se necessário.
     """
     df = db.get_club_league_stats_df(liga_id)
+    is_fresh = False
     if not df.empty and "updated_at" in df.columns:
         try:
             dt = datetime.fromisoformat(str(df["updated_at"].max()))
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
-            if (datetime.now(timezone.utc) - dt) < timedelta(hours=max_age_hours):
-                return df
+            is_fresh = (datetime.now(timezone.utc) - dt) < timedelta(hours=max_age_hours)
         except Exception:
-            pass
+            is_fresh = False
 
-    fresh = sync_league_club_stats(db, liga_id)
-    return fresh if not fresh.empty else df
+    if is_fresh:
+        return df
+
+    if blocking:
+        fresh = sync_league_club_stats(db, liga_id)
+        return fresh if not fresh.empty else df
+
+    # Não bloqueia a UI: dispara atualização em background (1 thread por liga por vez)
+    with _inflight_lock:
+        if liga_id not in _inflight_leagues:
+            _inflight_leagues.add(liga_id)
+
+            def _bg() -> None:
+                try:
+                    sync_league_club_stats(Database(db.db_path), liga_id)
+                except Exception:
+                    pass
+                finally:
+                    with _inflight_lock:
+                        _inflight_leagues.discard(liga_id)
+
+            threading.Thread(target=_bg, name=f"ClubStats-{liga_id}", daemon=True).start()
+
+    return df
+
+
+def sync_all_leagues_club_stats(db: Database, max_matches: int = 120) -> dict[str, int]:
+    """Pré-carrega `club_league_stats` para todas as 12 ligas configuradas."""
+    summary: dict[str, int] = {}
+    for liga_id in ESPN_LEAGUE_SLUGS:
+        try:
+            df = sync_league_club_stats(db, liga_id, max_matches=max_matches)
+            summary[liga_id] = len(df)
+        except Exception:
+            summary[liga_id] = 0
+    return summary

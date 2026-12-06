@@ -242,8 +242,10 @@ def render_clubes_home_view(
             title=f"Ordenar por {label}",
         )
 
+    # Mostra até 100 clubes na visão global (e todos quando filtrado por liga ou busca) para manter renderização instantânea
+    display_df = agg_sorted if (search_text and search_text.strip()) or (league_filter and league_filter != "ALL") else agg_sorted.head(100)
     table_rows = []
-    for idx_c, (_, r) in enumerate(agg_sorted.iterrows()):
+    for idx_c, (_, r) in enumerate(display_df.iterrows()):
         cname = str(r["clube"])
         logo = clubs_logos_map.get(cname)
         w_rank = r["world_rank"]

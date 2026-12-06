@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 from db.database import Database
+from etl.club_league_stats import sync_all_leagues_club_stats
 from etl.club_rankings import sync_club_world_rankings
 from etl.espn_collector import sync_all_espn_leagues
 from etl.league_rankings import sync_league_rankings
@@ -55,6 +56,12 @@ def run_daily_sync(db: Database | None = None, force: bool = False) -> dict[str,
             summary.update(cr_res)
         except Exception as exc:
             summary["club_rankings_error"] = str(exc)
+
+        try:
+            cls_res = sync_all_leagues_club_stats(database, max_matches=120)
+            summary["club_league_stats_leagues"] = sum(1 for v in cls_res.values() if v > 0)
+        except Exception as exc:
+            summary["club_league_stats_error"] = str(exc)
 
         if get_kaggle_token():
             try:
