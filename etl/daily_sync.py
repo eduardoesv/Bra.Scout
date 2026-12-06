@@ -6,6 +6,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 from db.database import Database
+from etl.club_rankings import sync_club_world_rankings
 from etl.espn_collector import sync_all_espn_leagues
 from etl.league_rankings import sync_league_rankings
 from etl.transfermarkt_enrichment import get_kaggle_token, sync_transfermarkt_from_kaggle
@@ -48,6 +49,12 @@ def run_daily_sync(db: Database | None = None, force: bool = False) -> dict[str,
                 summary["seed_removed"] = removed
         except Exception as exc:
             summary["espn_error"] = str(exc)
+
+        try:
+            cr_res = sync_club_world_rankings(database)
+            summary.update(cr_res)
+        except Exception as exc:
+            summary["club_rankings_error"] = str(exc)
 
         if get_kaggle_token():
             try:

@@ -129,7 +129,7 @@ def build_layout() -> html.Div:
             # Stores de Clubes & Planejador de Elenco
             dcc.Store(id="store-planner-club", data=None),
             dcc.Store(id="store-club-subtab", data="overview"),
-            dcc.Store(id="store-club-home-filters", data={"search": "", "liga": "ALL", "sort": "valor"}),
+            dcc.Store(id="store-club-home-filters", data={"search": "", "liga": "ALL", "sort": "world_points", "sort_dir": "desc"}),
             dcc.Store(id="store-club-squad-cat", data="resumo"),
             dcc.Store(id="store-club-show-youth", data=True),
             dcc.Store(id="store-planner-plan-id", data=default_plan["id"]),
@@ -636,11 +636,42 @@ def sidebar_back_to_clubs_home(n_clicks: int) -> Any:
     Output("store-club-home-filters", "data"),
     Input("clubs-home-search", "value"),
     Input("clubs-home-league-dd", "value"),
-    Input("clubs-home-sort-dd", "value"),
+    State("store-club-home-filters", "data"),
     prevent_initial_call=True,
 )
-def update_clubs_home_filters(search: str | None, liga: str | None, sort_by: str | None) -> dict[str, str]:
-    return {"search": search or "", "liga": liga or "ALL", "sort": sort_by or "valor"}
+def update_clubs_home_filters(search: str | None, liga: str | None, cur: dict[str, str] | None) -> dict[str, str]:
+    base = dict(cur or {})
+    return {
+        "search": search or "",
+        "liga": liga or "ALL",
+        "sort": base.get("sort", "world_points"),
+        "sort_dir": base.get("sort_dir", "desc"),
+    }
+
+
+@app.callback(
+    Output("store-club-home-filters", "data", allow_duplicate=True),
+    Input({"type": "club-list-sort-btn", "col": ALL}, "n_clicks"),
+    State("store-club-home-filters", "data"),
+    prevent_initial_call=True,
+)
+def sort_clubs_home_table(clicks: list[int | None], cur: dict[str, str] | None):
+    if not clicks or not any(c and c > 0 for c in clicks):
+        return dash.no_update
+    trig = ctx.triggered_id
+    if not isinstance(trig, dict) or not trig.get("col"):
+        return dash.no_update
+    col = str(trig["col"])
+    base = dict(cur or {"search": "", "liga": "ALL", "sort": "world_points", "sort_dir": "desc"})
+    cur_col = base.get("sort", "world_points")
+    cur_dir = base.get("sort_dir", "desc")
+    if cur_col == col:
+        new_dir = "asc" if cur_dir == "desc" else "desc"
+    else:
+        new_dir = "asc" if col in ("world_rank", "clube", "liga_nome", "idade_media") else "desc"
+    base["sort"] = col
+    base["sort_dir"] = new_dir
+    return base
 
 
 @app.callback(
@@ -1729,9 +1760,11 @@ def render_main_view(
                 all_scored_df=all_scored,
                 leagues_df=db.get_leagues_df(),
                 clubs_logos_map=db.get_all_club_logos(),
+                club_rankings_map=db.get_club_world_rankings(),
                 search_text=f_cfg.get("search", ""),
                 league_filter=f_cfg.get("liga", "ALL"),
-                sort_by=f_cfg.get("sort", "valor"),
+                sort_by=f_cfg.get("sort", "world_points"),
+                sort_dir=f_cfg.get("sort_dir", "desc"),
                 use_weighted=use_weighted,
             )
             return title, badge, body

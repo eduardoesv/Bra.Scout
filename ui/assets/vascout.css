@@ -1372,3 +1372,41 @@ body {
     accent-color: #00c44f;
     cursor: pointer;
 }
+
+
+/* ===== CABEÇALHOS ORDENÁVEIS DE TABELAS (LISTA DE CLUBES) ===== */
+.table-sort-btn {
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  font: inherit;
+  font-weight: 800;
+  color: inherit;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 5px;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.table-sort-btn:hover {
+  background: rgba(0, 151, 57, 0.1);
+  color: #007A2E;
+}
+
+.table-sort-btn-active {
+  color: #007A2E;
+}
+
+.table-sort-arrow {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+.table-sort-btn-active .table-sort-arrow {
+  opacity: 1;
+}

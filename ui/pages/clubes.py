@@ -60,21 +60,24 @@ def render_clubes_home_view(
     all_scored_df: pd.DataFrame,
     leagues_df: pd.DataFrame,
     clubs_logos_map: dict[str, str],
+    club_rankings_map: dict[str, dict[str, int | None]] | None = None,
     search_text: str = "",
     league_filter: str = "ALL",
-    sort_by: str = "valor",
+    sort_by: str = "world_points",
+    sort_dir: str = "desc",
     use_weighted: bool = True,
 ) -> html.Div:
     """
     Página Inicial de Clubes (sem menu lateral extra):
-    - Busca + Filtro por Liga + Ordenação
+    - Busca + Filtro por Liga
     - Top 10 Clubes em Destaque (Escudo + Nome clicáveis)
-    - Tabela completa dos clubes
+    - Tabela completa dos clubes com Ranking Mundial (FootballDatabase) e colunas clicáveis
     """
     if all_scored_df.empty:
         return html.Div("Nenhum clube carregado.", className="vascout-card")
 
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
+    rankings_map = club_rankings_map or {}
 
     # Agrega métricas por clube
     agg = (
@@ -87,6 +90,8 @@ def render_clubes_home_view(
             base_qtd=("idade", lambda s: int((pd.to_numeric(s, errors="coerce") <= 20).sum())),
         )
     )
+    agg["world_rank"] = agg["clube"].map(lambda c: rankings_map.get(str(c), {}).get("world_rank"))
+    agg["world_points"] = agg["clube"].map(lambda c: rankings_map.get(str(c), {}).get("world_points"))
 
     if league_filter and league_filter != "ALL":
         agg = agg[agg["liga_id"] == league_filter]
@@ -94,21 +99,43 @@ def render_clubes_home_view(
         q = search_text.strip().lower()
         agg = agg[agg["clube"].str.lower().str.contains(q, na=False)]
 
-    sort_map = {
-        "valor": ("valor_total", False),
-        "nota": ("nota_media", False),
-        "idade": ("idade_media", True),
-        "nome": ("clube", True),
+    # Top 10 em destaque mantido por Valor Total de Elenco
+    top10_df = agg.sort_values("valor_total", ascending=False, na_position="last").head(10)
+
+    # Ordenação clicável da Lista de Clubes (padrão: pontuação do Ranking Mundial desc)
+    valid_sort_cols = {
+        "world_rank": "world_rank",
+        "world_points": "world_points",
+        "clube": "clube",
+        "liga_nome": "liga_nome",
+        "atletas": "atletas",
+        "idade_media": "idade_media",
+        "valor_total": "valor_total",
+        "nota_media": "nota_media",
     }
-    s_col, s_asc = sort_map.get(sort_by, ("valor_total", False))
-    agg = agg.sort_values(s_col, ascending=s_asc).reset_index(drop=True)
+    s_col = valid_sort_cols.get(sort_by, "world_points")
+    s_asc = (sort_dir == "asc")
+    if s_col == "world_points":
+        agg_sorted = agg.sort_values(
+            ["world_points", "nota_media", "valor_total"],
+            ascending=[s_asc, False, False],
+            na_position="last",
+        ).reset_index(drop=True)
+    elif s_col == "world_rank":
+        agg_sorted = agg.sort_values(
+            ["world_rank", "nota_media", "valor_total"],
+            ascending=[s_asc, False, False],
+            na_position="last",
+        ).reset_index(drop=True)
+    else:
+        agg_sorted = agg.sort_values(s_col, ascending=s_asc, na_position="last").reset_index(drop=True)
 
     league_opts = [{"label": "Todas as ligas", "value": "ALL"}] + [
         {"label": f"#{int(r['gfr_rank'])} {r['name']}", "value": r["liga_id"]}
         for _, r in leagues_df.sort_values("gfr_rank").iterrows()
     ]
 
-    # 1. Barra de filtros própria da Página Inicial de Clubes
+    # 1. Barra de filtros própria da Página Inicial de Clubes (sem menu "Ordenar por")
     filters_bar = html.Div(
         [
             html.Div(
@@ -121,7 +148,7 @@ def render_clubes_home_view(
                         placeholder="Digite o nome do clube...",
                         debounce=True,
                         className="vascout-input",
-                        style={"width": "240px", "height": "36px"},
+                        style={"width": "260px", "height": "36px"},
                     ),
                 ],
                 className="filter-group",
@@ -134,31 +161,13 @@ def render_clubes_home_view(
                         options=league_opts,
                         value=league_filter or "ALL",
                         clearable=False,
-                        style={"width": "230px", "fontSize": "13px"},
+                        style={"width": "250px", "fontSize": "13px"},
                     ),
                 ],
                 className="filter-group",
             ),
             html.Div(
-                [
-                    html.Span("Ordenar por", className="filter-label"),
-                    dcc.Dropdown(
-                        id="clubs-home-sort-dd",
-                        options=[
-                            {"label": "Maior Valor de Elenco (€)", "value": "valor"},
-                            {"label": "Maior Nota Média (GFR)", "value": "nota"},
-                            {"label": "Elenco Mais Jovem", "value": "idade"},
-                            {"label": "Nome (A–Z)", "value": "nome"},
-                        ],
-                        value=sort_by or "valor",
-                        clearable=False,
-                        style={"width": "210px", "fontSize": "13px"},
-                    ),
-                ],
-                className="filter-group",
-            ),
-            html.Div(
-                f"{len(agg)} clubes encontrados",
+                f"{len(agg_sorted)} clubes encontrados",
                 style={"marginLeft": "auto", "fontSize": "12.5px", "color": "#5b6e63", "fontWeight": "700", "alignSelf": "center"},
             ),
         ],
@@ -167,7 +176,7 @@ def render_clubes_home_view(
 
     # 2. Top 10 Clubes em Destaque (cards clicáveis com Escudo + Nome)
     top10_cards = []
-    for _, r in agg.head(10).iterrows():
+    for _, r in top10_df.iterrows():
         cname = str(r["clube"])
         logo = clubs_logos_map.get(cname)
         top10_cards.append(
@@ -202,14 +211,43 @@ def render_clubes_home_view(
         ]
     )
 
-    # 3. Tabela Completa de Clubes
+    # 3. Tabela Completa de Clubes com cabeçalhos clicáveis para ordenação
+    def _sort_th(label: str, col_key: str) -> html.Th:
+        is_active = (s_col == col_key)
+        arrow = ("▲" if s_asc else "▼") if is_active else "⇅"
+        return html.Th(
+            html.Button(
+                [
+                    html.Span(label),
+                    html.Span(f" {arrow}", className="table-sort-arrow"),
+                ],
+                id={"type": "club-list-sort-btn", "col": col_key},
+                n_clicks=0,
+                className=f"table-sort-btn {'table-sort-btn-active' if is_active else ''}",
+                title=f"Ordenar por {label}",
+            )
+        )
+
     table_rows = []
-    for idx_c, (_, r) in enumerate(agg.head(60).iterrows()):
+    for idx_c, (_, r) in enumerate(agg_sorted.iterrows()):
         cname = str(r["clube"])
         logo = clubs_logos_map.get(cname)
+        w_rank = r["world_rank"]
+        w_pts = r["world_points"]
+        rank_badge = (
+            html.Span(f"#{int(w_rank)}", className="meta-chip meta-chip-gfr", style={"fontSize": "11px", "padding": "2px 7px"})
+            if pd.notna(w_rank)
+            else html.Span("—", style={"color": "#94a3b8"})
+        )
+        pts_cell = (
+            html.Span(f"{int(w_pts):,} pts".replace(",", "."), style={"fontWeight": "800", "color": "#007A2E"})
+            if pd.notna(w_pts)
+            else html.Span("—", style={"color": "#94a3b8"})
+        )
         table_rows.append(
             html.Tr(
                 [
+                    html.Td(rank_badge),
                     html.Td(
                         html.Div(
                             [
@@ -226,6 +264,7 @@ def render_clubes_home_view(
                             league_link_btn(str(r["liga_id"]), f"club_home_{idx_c}"),
                         ]
                     ),
+                    html.Td(pts_cell),
                     html.Td(f"{int(r['atletas'])} ({int(r['base_qtd'])} 🌱)"),
                     html.Td(f"{float(r['idade_media']):.1f} anos" if pd.notna(r["idade_media"]) else "—"),
                     html.Td(format_currency_eur(r["valor_total"]), style={"fontWeight": "700"}),
@@ -236,18 +275,30 @@ def render_clubes_home_view(
 
     table_card = html.Div(
         [
-            html.H3([html.Span("/", className="title-slash"), "Lista de Clubes"], className="card-title"),
+            html.Div(
+                [
+                    html.H3([html.Span("/", className="title-slash"), "Lista de Clubes"], className="card-title", style={"marginBottom": "0"}),
+                    html.Span(
+                        "Ranking Mundial · FootballDatabase · clique nas colunas para ordenar",
+                        className="meta-chip",
+                        style={"fontSize": "11.5px"},
+                    ),
+                ],
+                style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "flexWrap": "wrap", "gap": "8px", "marginBottom": "12px"},
+            ),
             html.Table(
                 [
                     html.Thead(
                         html.Tr(
                             [
-                                html.Th("Clube"),
-                                html.Th("Liga"),
-                                html.Th("Elenco (Base)"),
-                                html.Th("Idade Média"),
-                                html.Th("Valor Total"),
-                                html.Th("Nota Média"),
+                                _sort_th("Rank", "world_rank"),
+                                _sort_th("Clube", "clube"),
+                                _sort_th("Liga", "liga_nome"),
+                                _sort_th("Pontuação Mundial", "world_points"),
+                                _sort_th("Elenco (Base)", "atletas"),
+                                _sort_th("Idade Média", "idade_media"),
+                                _sort_th("Valor Total", "valor_total"),
+                                _sort_th("Nota Média", "nota_media"),
                             ]
                         )
                     ),

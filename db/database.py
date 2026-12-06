@@ -247,6 +247,10 @@ class Database:
             c_cols = {r["name"] for r in conn.execute("PRAGMA table_info(clubs)").fetchall()}
             if "espn_team_id" not in c_cols:
                 conn.execute("ALTER TABLE clubs ADD COLUMN espn_team_id TEXT")
+            if "world_rank" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN world_rank INTEGER")
+            if "world_points" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN world_points INTEGER")
             f_cols = {r["name"] for r in conn.execute("PRAGMA table_info(league_fixtures)").fetchall()}
             if "competition_name" not in f_cols:
                 conn.execute("ALTER TABLE league_fixtures ADD COLUMN competition_name TEXT")
@@ -599,6 +603,45 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute("SELECT clube, logo_url FROM clubs WHERE logo_url IS NOT NULL").fetchall()
             return {str(r["clube"]): str(r["logo_url"]) for r in rows}
+
+    def update_club_world_rankings(self, rankings: list[dict[str, Any]]) -> int:
+        """Atualiza posição e pontuação mundial (FootballDatabase) na tabela clubs."""
+        if not rankings:
+            return 0
+        now = _now_iso()
+        sql = """
+        UPDATE clubs
+        SET world_rank = :world_rank,
+            world_points = :world_points,
+            updated_at = :updated_at
+        WHERE clube = :clube
+        """
+        rows = [
+            {
+                "clube": str(r["clube"]),
+                "world_rank": int(r["world_rank"]) if r.get("world_rank") is not None else None,
+                "world_points": int(r["world_points"]) if r.get("world_points") is not None else None,
+                "updated_at": now,
+            }
+            for r in rankings
+        ]
+        with self.connect() as conn:
+            cur = conn.executemany(sql, rows)
+            return int(cur.rowcount or 0)
+
+    def get_club_world_rankings(self) -> dict[str, dict[str, int | None]]:
+        """Retorna {clube: {'world_rank': int|None, 'world_points': int|None}}."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT clube, world_rank, world_points FROM clubs WHERE world_points IS NOT NULL"
+            ).fetchall()
+            return {
+                str(r["clube"]): {
+                    "world_rank": int(r["world_rank"]) if r["world_rank"] is not None else None,
+                    "world_points": int(r["world_points"]) if r["world_points"] is not None else None,
+                }
+                for r in rows
+            }
 
     def get_club_fixtures_df(self, clube: str, limit: int = 8) -> pd.DataFrame:
         token = f"%{clube.lower().split()[0]}%"
