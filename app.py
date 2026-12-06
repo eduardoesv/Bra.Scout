@@ -1869,6 +1869,7 @@ def render_main_view(
             use_weighted=use_weighted,
             ranking_profile=ranking_profile,
             league_stats_df=league_stats_df,
+            clubs_logos_map=db.get_all_club_logos(),
         )
         return title, badge, body
 

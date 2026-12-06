@@ -754,22 +754,60 @@ def render_club_overview_view(
     use_weighted: bool = True,
     ranking_profile: dict[str, Any] | None = None,
     league_stats_df: pd.DataFrame | None = None,
+    clubs_logos_map: dict[str, str] | None = None,
 ) -> html.Div:
-    """Sub-página 1 do Clube: Visão Geral (Partidas/Destaques -> Tabela + Estatísticas na Liga -> Histórico no Ranking)."""
+    """Sub-página 1 do Clube: Visão Geral (Tabela + Partidas -> Estatísticas na Liga + Destaques -> Histórico no Ranking)."""
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
+    logos_map = clubs_logos_map or {}
     banner = render_club_header_banner(
         club_df, selected_club, club_logo_url, standing_info, use_weighted, ranking_profile=ranking_profile
     )
     ranking_history_card = _build_club_ranking_history_card(selected_club, ranking_profile)
     league_stats_card = _build_club_league_stats_card(selected_club, league_stats_df)
+    league_stats_card.style = {**(getattr(league_stats_card, "style", None) or {}), "height": "100%", "boxSizing": "border-box", "marginBottom": "0"}
 
-    # 1. Últimas 5 partidas do clube (incluindo copas nacionais e internacionais)
+    # 1. Últimas 5 partidas do clube (incluindo copas nacionais e internacionais, data centralizada + escudos)
+    def _team_mini_crest(team_name: str, direct_logo: Any) -> html.Img | html.Span:
+        src = str(direct_logo).strip() if direct_logo is not None and pd.notna(direct_logo) and str(direct_logo).strip() else ""
+        if not src:
+            src = logos_map.get(team_name, "")
+        if not src:
+            low = team_name.lower()
+            for k, v in logos_map.items():
+                if k.lower() == low or (len(low) >= 4 and low in k.lower()):
+                    src = v
+                    break
+        if src:
+            return html.Img(
+                src=src,
+                alt=team_name,
+                style={"width": "22px", "height": "22px", "objectFit": "contain", "flexShrink": "0"},
+            )
+        return html.Span(
+            team_name[:3].upper(),
+            style={
+                "width": "22px",
+                "height": "22px",
+                "borderRadius": "50%",
+                "background": "#e6f6ec",
+                "color": "#007A2E",
+                "fontSize": "8.5px",
+                "fontWeight": "800",
+                "display": "inline-flex",
+                "alignItems": "center",
+                "justifyContent": "center",
+                "flexShrink": "0",
+            },
+        )
+
     match_cards = []
     for _, f in club_fixtures_df.head(5).iterrows():
         h_s = f.get("home_score")
         a_s = f.get("away_score")
-        is_home = selected_club.lower().split()[0] in str(f.get("home_team", "")).lower()
-        res_badge = None
+        h_team = str(f.get("home_team") or "")
+        a_team = str(f.get("away_team") or "")
+        is_home = selected_club.lower().split()[0] in h_team.lower()
+        res_badge = html.Span("")
         if pd.notna(h_s) and pd.notna(a_s):
             my_g, opp_g = (int(h_s), int(a_s)) if is_home else (int(a_s), int(h_s))
             if my_g > opp_g:
@@ -786,22 +824,63 @@ def render_club_overview_view(
                 [
                     html.Div(
                         [
-                            html.Span(meta_txt, style={"fontSize": "11px", "color": "#5b6e63", "fontWeight": "600"}),
-                            res_badge,
+                            html.Span(""),
+                            html.Span(
+                                meta_txt,
+                                style={"fontSize": "11px", "color": "#5b6e63", "fontWeight": "600", "textAlign": "center"},
+                            ),
+                            html.Div(res_badge, style={"display": "flex", "justifyContent": "flex-end"}),
                         ],
-                        style={"display": "flex", "justifyContent": "space-between", "alignItems": "center", "marginBottom": "6px"},
+                        style={
+                            "display": "grid",
+                            "gridTemplateColumns": "34px 1fr 34px",
+                            "alignItems": "center",
+                            "marginBottom": "7px",
+                        },
                     ),
                     html.Div(
                         [
-                            html.Span(str(f["home_team"]), style={"fontWeight": "700", "fontSize": "12.5px", "flex": "1"}),
+                            html.Div(
+                                [
+                                    html.Span(
+                                        h_team,
+                                        style={
+                                            "fontWeight": "700",
+                                            "fontSize": "12.5px",
+                                            "textAlign": "right",
+                                            "overflow": "hidden",
+                                            "textOverflow": "ellipsis",
+                                            "whiteSpace": "nowrap",
+                                        },
+                                    ),
+                                    _team_mini_crest(h_team, f.get("home_logo")),
+                                ],
+                                style={"display": "flex", "alignItems": "center", "justifyContent": "flex-end", "gap": "7px", "minWidth": "0"},
+                            ),
                             html.Span(
                                 f"{'—' if pd.isna(h_s) else int(h_s)} x {'—' if pd.isna(a_s) else int(a_s)}",
                                 className="nota-pill nota-pill-highlight",
-                                style={"fontSize": "12px", "padding": "2px 8px"},
+                                style={"fontSize": "12px", "padding": "2px 9px", "whiteSpace": "nowrap"},
                             ),
-                            html.Span(str(f["away_team"]), style={"fontWeight": "700", "fontSize": "12.5px", "flex": "1", "textAlign": "right"}),
+                            html.Div(
+                                [
+                                    _team_mini_crest(a_team, f.get("away_logo")),
+                                    html.Span(
+                                        a_team,
+                                        style={
+                                            "fontWeight": "700",
+                                            "fontSize": "12.5px",
+                                            "textAlign": "left",
+                                            "overflow": "hidden",
+                                            "textOverflow": "ellipsis",
+                                            "whiteSpace": "nowrap",
+                                        },
+                                    ),
+                                ],
+                                style={"display": "flex", "alignItems": "center", "justifyContent": "flex-start", "gap": "7px", "minWidth": "0"},
+                            ),
                         ],
-                        style={"display": "flex", "alignItems": "center", "gap": "8px"},
+                        style={"display": "grid", "gridTemplateColumns": "1fr auto 1fr", "alignItems": "center", "gap": "10px"},
                     ),
                 ],
                 style={"padding": "9px 12px", "border": "1px solid #dce5df", "borderRadius": "9px", "marginBottom": "8px", "background": "#f8fbf9"},
@@ -814,10 +893,12 @@ def render_club_overview_view(
             html.Div(
                 match_cards
                 if match_cards
-                else [html.Div("Sem partidas recentes registradas para este clube.", style={"fontSize": "13px", "color": "#5b6e63"})]
+                else [html.Div("Sem partidas recentes registradas para este clube.", style={"fontSize": "13px", "color": "#5b6e63"})],
+                style={"flex": "1", "display": "flex", "flexDirection": "column", "justifyContent": "space-between"},
             ),
         ],
         className="vascout-card",
+        style={"height": "100%", "boxSizing": "border-box", "marginBottom": "0", "display": "flex", "flexDirection": "column"},
     )
 
     # 2. Destaques do momento no clube (com badge 🌱 Base)
@@ -853,13 +934,18 @@ def render_club_overview_view(
             html.Table([html.Tbody(destaque_rows)], className="mini-comp-table"),
         ],
         className="vascout-card",
+        style={"height": "100%", "boxSizing": "border-box", "marginBottom": "0"},
     )
 
-    # 3. Recorte da Tabela da Liga em torno do clube
+    # 3. Recorte da Tabela da Liga em torno do clube (sempre 9 times para equilibrar com os 5 jogos)
     zone_card = None
     if not league_standings_df.empty and standing_info:
         rk = int(standing_info["rank"])
-        zone_df = league_standings_df[(league_standings_df["rank"] >= rk - 2) & (league_standings_df["rank"] <= rk + 2)]
+        max_rk_tbl = int(league_standings_df["rank"].max())
+        win_size = 9
+        r_start = max(1, min(rk - (win_size // 2), max_rk_tbl - win_size + 1))
+        r_end = min(max_rk_tbl, r_start + win_size - 1)
+        zone_df = league_standings_df[(league_standings_df["rank"] >= r_start) & (league_standings_df["rank"] <= r_end)]
         z_rows = []
         for idx_z, (_, r) in enumerate(zone_df.iterrows()):
             is_me = int(r["rank"]) == rk
@@ -895,12 +981,13 @@ def render_club_overview_view(
                 ),
             ],
             className="vascout-card",
+            style={"height": "100%", "boxSizing": "border-box", "marginBottom": "0"},
         )
 
     top_row = (
         html.Div(
             [zone_card, fixtures_card],
-            style={"display": "grid", "gridTemplateColumns": "1.05fr 1fr", "gap": "18px", "alignItems": "start"},
+            style={"display": "grid", "gridTemplateColumns": "1fr 1fr", "gap": "18px", "alignItems": "stretch"},
         )
         if zone_card is not None
         else fixtures_card
@@ -908,7 +995,7 @@ def render_club_overview_view(
 
     middle_row = html.Div(
         [league_stats_card, highlights_card],
-        style={"display": "grid", "gridTemplateColumns": "1.15fr 1fr", "gap": "18px", "marginTop": "16px", "alignItems": "start"},
+        style={"display": "grid", "gridTemplateColumns": "1fr 1fr", "gap": "18px", "marginTop": "16px", "alignItems": "stretch"},
     )
 
     history_block = (
