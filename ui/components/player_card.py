@@ -6,7 +6,7 @@ from typing import Any
 import pandas as pd
 from dash import dcc, html
 
-from ui.components.formatters import fmt_int, format_currency_eur, is_contract_expiring_soon, player_initials
+from ui.components.formatters import fmt_int, format_currency_eur, is_contract_expiring_soon, is_youth_player, player_initials
 from ui.components.links import player_link_btn
 
 
@@ -118,7 +118,7 @@ def render_eafc_planner_card(
     is_ext = bool(p.get("is_external", False))
     exp_soon = is_contract_expiring_soon(p.get("fim_contrato"))
     idade = p.get("idade")
-    is_youth = (idade is not None and pd.notna(idade) and int(round(float(idade))) <= 20)
+    is_youth = is_youth_player(p)
 
     tier_name, tier_style = get_card_tier(nota)
 

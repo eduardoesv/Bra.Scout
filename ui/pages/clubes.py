@@ -9,21 +9,18 @@ import plotly.graph_objects as go
 from dash import dcc, html
 
 from config.loader import get_all_metric_fields, load_positions, load_schema
-from ui.components.formatters import fmt_int, format_currency_eur, is_contract_expiring_soon
+from ui.components.formatters import (
+    fmt_int,
+    format_currency_eur,
+    is_contract_expiring_soon,
+    is_youth_player,
+    is_youth_series,
+)
 from ui.components.links import club_link_btn, league_link_btn, player_link_btn
 
 
-def is_youth_player(idade: Any) -> bool:
-    if idade is None or pd.isna(idade):
-        return False
-    try:
-        return int(round(float(idade))) <= 20
-    except (TypeError, ValueError):
-        return False
-
-
-def youth_badge(idade: Any) -> html.Span | None:
-    if not is_youth_player(idade):
+def youth_badge(player: Any) -> html.Span | None:
+    if not is_youth_player(player):
         return None
     return html.Span(
         "🌱 Base",
@@ -38,7 +35,7 @@ def youth_badge(idade: Any) -> html.Span | None:
             "marginLeft": "5px",
             "verticalAlign": "middle",
         },
-        title="Atleta da Base (Sub-20)",
+        title="Atleta da Base (Sub-20 ainda não consolidado no profissional)",
     )
 
 
@@ -79,15 +76,17 @@ def render_clubes_home_view(
     score_col = "nota_ponderada" if use_weighted else "nota_bruta"
     rankings_map = club_rankings_map or {}
 
-    # Agrega métricas por clube
+    # Agrega métricas por clube (classificação refinada de Base vs. Profissional)
+    scored_work = all_scored_df.copy()
+    scored_work["_is_base"] = is_youth_series(scored_work).astype(int)
     agg = (
-        all_scored_df.groupby(["clube", "liga_id", "liga_nome", "gfr_rating"], as_index=False)
+        scored_work.groupby(["clube", "liga_id", "liga_nome", "gfr_rating"], as_index=False)
         .agg(
             atletas=("player_id", "count"),
             idade_media=("idade", "mean"),
             valor_total=("valor_mercado_eur", "sum"),
             nota_media=(score_col, "mean"),
-            base_qtd=("idade", lambda s: int((pd.to_numeric(s, errors="coerce") <= 20).sum())),
+            base_qtd=("_is_base", "sum"),
         )
     )
     agg["world_rank"] = agg["clube"].map(lambda c: rankings_map.get(str(c), {}).get("world_rank"))
@@ -342,7 +341,7 @@ def render_club_header_banner(
     club_total_val = float(club_df["valor_mercado_eur"].fillna(0).sum()) if not club_df.empty else 0.0
     club_avg_nota = f"{club_df[score_col].mean():.2f}" if not club_df.empty else "—"
     club_avg_age = f"{club_df['idade'].mean():.1f} anos" if not club_df.empty and club_df["idade"].notna().any() else "—"
-    club_youth_cnt = int(club_df["idade"].apply(is_youth_player).sum()) if not club_df.empty else 0
+    club_youth_cnt = int(is_youth_series(club_df).sum()) if not club_df.empty else 0
     club_expiring = int(club_df["fim_contrato"].apply(is_contract_expiring_soon).sum()) if not club_df.empty else 0
     club_liga_id = str(club_df.iloc[0]["liga_id"]) if not club_df.empty else "BRA_1"
     club_liga_nome = str(club_df.iloc[0]["liga_nome"]) if not club_df.empty else "—"
@@ -925,7 +924,7 @@ def render_club_overview_view(
                         html.Div(
                             [
                                 html.Span(str(p["nome"]), style={"fontWeight": "700"}),
-                                youth_badge(p.get("idade")),
+                                youth_badge(p),
                                 player_link_btn(str(p["player_id"]), str(p["posicao"]), f"ov_top_{i}"),
                             ]
                         ),
@@ -1041,7 +1040,7 @@ def render_club_squad_stats_view(
     """Sub-página 2 do Clube: Elenco — Estatísticas completas dos jogadores do clube + toggle Base."""
     filtered_df = club_df.copy()
     if not show_youth and not filtered_df.empty:
-        filtered_df = filtered_df[~filtered_df["idade"].apply(is_youth_player)]
+        filtered_df = filtered_df[~is_youth_series(filtered_df)]
 
     banner = render_club_header_banner(
         filtered_df, selected_club, club_logo_url, standing_info, use_weighted, ranking_profile=ranking_profile
@@ -1060,11 +1059,11 @@ def render_club_squad_stats_view(
     ]
 
     grid_df = filtered_df.copy()
-    grid_df["nome_exibicao"] = grid_df.apply(
-        lambda r: f"{r['nome']} 🌱" if is_youth_player(r.get("idade")) else str(r["nome"]),
-        axis=1,
-    )
-    grid_df["origem_tag"] = grid_df["idade"].apply(lambda i: "Base" if is_youth_player(i) else "Profissional")
+    youth_mask = is_youth_series(grid_df)
+    grid_df["nome_exibicao"] = [
+        f"{n} 🌱" if y else str(n) for n, y in zip(grid_df["nome"], youth_mask)
+    ]
+    grid_df["origem_tag"] = ["Base" if y else "Profissional" for y in youth_mask]
     grid_df["valor_fmt"] = grid_df["valor_mercado_eur"].apply(format_currency_eur)
     grid_df = grid_df.sort_values(score_col, ascending=False)
 
@@ -1245,14 +1244,16 @@ def render_club_analytics_view(
     )
 
     # Agrega todos os clubes da mesma liga
+    lp_work = league_players_df.copy()
+    lp_work["_is_base"] = is_youth_series(lp_work).astype(float)
     clubs_agg = (
-        league_players_df.groupby("clube", as_index=False)
+        lp_work.groupby("clube", as_index=False)
         .agg(
             nota_media=(score_col, "mean"),
             idade_media=("idade", "mean"),
             valor_total_m=("valor_mercado_eur", lambda s: round(float(s.fillna(0).sum()) / 1_000_000, 2)),
             gols_total=("gols", "sum"),
-            base_pct=("idade", lambda s: round(float((pd.to_numeric(s, errors="coerce") <= 20).mean() * 100.0), 1)),
+            base_pct=("_is_base", lambda s: round(float(s.mean() * 100.0), 1)),
         )
     )
     clubs_agg["destaque"] = clubs_agg["clube"].apply(lambda c: selected_club if c == selected_club else "Demais clubes da liga")

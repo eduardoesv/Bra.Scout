@@ -7,7 +7,7 @@ from dash import dcc, html
 
 from analytics.similarity import find_similar_players
 from config.loader import load_positions
-from ui.components.formatters import fmt_int, format_currency_eur, is_contract_expiring_soon
+from ui.components.formatters import fmt_int, format_currency_eur, is_contract_expiring_soon, is_youth_player
 from ui.components.links import club_link_btn, league_link_btn, player_link_btn
 from ui.components.player_card import render_add_blank_card, render_eafc_planner_card
 from ui.components.tactical_pitch import auto_fill_lineup, render_tactical_pitch_panel
@@ -43,15 +43,6 @@ def _kpi(label: str, value: str, sub: str = "") -> html.Div:
         ],
         className="kpi-card",
     )
-
-
-def _is_youth_player(idade: Any) -> bool:
-    if idade is None or pd.isna(idade):
-        return False
-    try:
-        return int(round(float(idade))) <= 20
-    except (TypeError, ValueError):
-        return False
 
 
 def render_planejador_view(
