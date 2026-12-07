@@ -290,6 +290,10 @@ class Database:
                 conn.execute("ALTER TABLE clubs ADD COLUMN ranking_history_json TEXT")
             if "ranking_profile_updated_at" not in c_cols:
                 conn.execute("ALTER TABLE clubs ADD COLUMN ranking_profile_updated_at TEXT")
+            if "apifootball_team_id" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN apifootball_team_id INTEGER")
+            if "apifootball_photos_synced_at" not in c_cols:
+                conn.execute("ALTER TABLE clubs ADD COLUMN apifootball_photos_synced_at TEXT")
             f_cols = {r["name"] for r in conn.execute("PRAGMA table_info(league_fixtures)").fetchall()}
             if "competition_name" not in f_cols:
                 conn.execute("ALTER TABLE league_fixtures ADD COLUMN competition_name TEXT")

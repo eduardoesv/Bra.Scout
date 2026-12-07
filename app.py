@@ -15,6 +15,7 @@ from analytics.scoring import compute_position_scores
 from config.loader import load_leagues_config, load_positions
 from db.database import Database
 from etl.apifootball_collector import sync_apifootball_league
+from etl.apifootball_photos import sync_club_photos_apifootball
 from etl.club_league_stats import get_or_fetch_league_club_stats
 from etl.club_rankings import get_or_fetch_club_ranking_profile
 from etl.csv_importer import import_players_from_csv
@@ -1793,8 +1794,14 @@ def render_main_view(
         # Dentro de um Clube Específico
         club_df = all_scored[all_scored["clube"] == planner_club].copy()
         club_logo = db.get_club_logo(planner_club)
-        ranking_profile = get_or_fetch_club_ranking_profile(db, planner_club)
         c_liga = str(club_df.iloc[0]["liga_id"]) if not club_df.empty else "BRA_1"
+        # Sincroniza fotos padronizadas de frente via API-Football (1x a cada 30 dias por clube)
+        af_photo_res = sync_club_photos_apifootball(db, planner_club, c_liga)
+        if af_photo_res.get("updated", 0) > 0:
+            _SCORED_SEASON_CACHE.clear()
+            all_scored = _get_cached_season_scored(temporada, alpha_val, ref_rating, level_metrics, _db_ver)
+            club_df = all_scored[all_scored["clube"] == planner_club].copy()
+        ranking_profile = get_or_fetch_club_ranking_profile(db, planner_club)
         st_df = db.get_standings_df(c_liga)
         standing_info = None
         if not st_df.empty:

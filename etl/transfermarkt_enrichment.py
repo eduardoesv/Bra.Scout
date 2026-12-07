@@ -197,7 +197,10 @@ def enrich_from_transfermarkt_csv(db: Database, csv_path: Path | str) -> int:
                     altura_cm = COALESCE(?, altura_cm),
                     pe_dominante = COALESCE(?, pe_dominante),
                     nacionalidade = COALESCE(?, nacionalidade),
-                    foto_url = COALESCE(?, foto_url),
+                    foto_url = CASE
+                        WHEN foto_url LIKE '%api-sports.io%' THEN foto_url
+                        ELSE COALESCE(?, foto_url)
+                    END,
                     posicao = COALESCE(?, posicao)
                 WHERE player_id = ?
                 """,
