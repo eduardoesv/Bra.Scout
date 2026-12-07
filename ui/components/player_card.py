@@ -128,6 +128,7 @@ def get_card_tier(nota: float) -> tuple[str, dict[str, str]]:
 STATUS_THEMES: dict[str, dict[str, str]] = {
     "Fica": {"primary": "#009739", "dark": "#005a22", "glow": "rgba(0, 151, 57, 0.20)"},
     "Renova": {"primary": "#0d9488", "dark": "#094e4a", "glow": "rgba(13, 148, 136, 0.22)"},
+    "Compra": {"primary": "#0891b2", "dark": "#155e75", "glow": "rgba(8, 145, 178, 0.22)"},
     "Vende": {"primary": "#2563eb", "dark": "#1e3a8a", "glow": "rgba(37, 99, 235, 0.20)"},
     "Empresta": {"primary": "#d97706", "dark": "#92400e", "glow": "rgba(217, 119, 6, 0.22)"},
     "Libera": {"primary": "#dc2626", "dark": "#991b1b", "glow": "rgba(220, 38, 38, 0.22)"},
@@ -177,6 +178,7 @@ def render_eafc_planner_card(
     exp_soon = is_contract_expiring_soon(p.get("fim_contrato"))
     idade = p.get("idade")
     is_youth = is_youth_player(p)
+    is_loaned = bool(p.get("is_loaned", False))
 
     tier_name, tier_style = get_card_tier(nota)
     theme = STATUS_THEMES.get(st, STATUS_THEMES["Fica"])
@@ -237,25 +239,25 @@ def render_eafc_planner_card(
                 },
             ),
             html.Span(
-                "🌱 BASE",
+                "🔄 EMPRÉSTIMO" if is_loaned else "🌱 BASE",
                 style={
                     "position": "absolute",
                     "bottom": "-6px",
                     "left": "50%",
                     "transform": "translateX(-50%)",
-                    "fontSize": "9px",
+                    "fontSize": "8.5px",
                     "fontWeight": "900",
                     "letterSpacing": "0.04em",
-                    "color": "#005a22",
-                    "background": "#dcfce7",
-                    "border": "1px solid rgba(0, 151, 57, 0.35)",
+                    "color": "#0e7490" if is_loaned else "#005a22",
+                    "background": "#ecfeff" if is_loaned else "#dcfce7",
+                    "border": "1px solid rgba(8, 145, 178, 0.4)" if is_loaned else "1px solid rgba(0, 151, 57, 0.35)",
                     "padding": "1px 7px",
                     "borderRadius": "999px",
                     "whiteSpace": "nowrap",
                     "boxShadow": "0 2px 4px rgba(0,0,0,0.10)",
                 },
             )
-            if is_youth
+            if (is_loaned or is_youth)
             else None,
         ],
         style={
@@ -396,14 +398,31 @@ def render_eafc_planner_card(
             ),
             html.Div(
                 [
-                    html.Div("CONTRATO", style={"fontSize": "8.5px", "fontWeight": "800", "letterSpacing": "0.04em", "color": "#526573", "fontStyle": "italic"}),
+                    html.Button(
+                        "EMPRÉSTIMO" if is_loaned else "CONTRATO",
+                        id={"type": "planner-loan-toggle", "pid": pid},
+                        n_clicks=0,
+                        title="Clique para alternar entre Contrato definitivo e Empréstimo (opções Compra / Libera)",
+                        style={
+                            "background": "#ecfeff" if is_loaned else "transparent",
+                            "border": "1px solid rgba(8, 145, 178, 0.4)" if is_loaned else "none",
+                            "borderRadius": "4px",
+                            "padding": "0 4px" if is_loaned else "0",
+                            "fontSize": "8.5px",
+                            "fontWeight": "800",
+                            "letterSpacing": "0.04em",
+                            "color": "#0e7490" if is_loaned else "#526573",
+                            "fontStyle": "italic",
+                            "cursor": "pointer",
+                        },
+                    ),
                     html.Div(
-                        ct_txt + (" ⚠" if exp_soon else ""),
+                        ct_txt + (" ⚠" if (exp_soon and not is_loaned) else ""),
                         style={
                             "fontSize": "11px",
                             "fontWeight": "900",
                             "fontStyle": "italic",
-                            "color": "#c81e1e" if exp_soon else "#0c1b2a",
+                            "color": "#0e7490" if is_loaned else ("#c81e1e" if exp_soon else "#0c1b2a"),
                         },
                     ),
                 ],

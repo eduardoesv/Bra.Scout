@@ -67,7 +67,8 @@ def _get_cached_season_scored(
     db_ver: int,
 ) -> pd.DataFrame:
     """Cache em memória dos scores da temporada inteira para navegação instantânea em Clubes/Análises."""
-    key = (str(temporada), round(float(alpha_val), 3), round(float(ref_rating), 2), bool(level_metrics), int(db_ver))
+    sync_tag = db.get_sync_meta("last_daily_sync_at") or ""
+    key = (str(temporada), round(float(alpha_val), 3), round(float(ref_rating), 2), bool(level_metrics), int(db_ver), sync_tag)
     cached = _SCORED_SEASON_CACHE.get(key)
     if cached is not None:
         return cached
@@ -1386,8 +1387,26 @@ def update_planner_player_status(_values: list[str], plan_id: int, version: int)
     new_status = ctx.triggered[0]["value"]
     if new_status == "REMOVE":
         db.remove_squad_plan_item(plan_id, pid)
-    elif new_status in ("Fica", "Renova", "Vende", "Empresta", "Libera", "Alvo"):
+    elif new_status in ("Fica", "Renova", "Compra", "Vende", "Empresta", "Libera", "Alvo"):
         db.set_squad_plan_item(plan_id, pid, new_status)
+    return version + 1
+
+
+@app.callback(
+    Output("store-planner-version", "data", allow_duplicate=True),
+    Input({"type": "planner-loan-toggle", "pid": ALL}, "n_clicks"),
+    State("store-planner-plan-id", "data"),
+    State("store-planner-version", "data"),
+    prevent_initial_call=True,
+)
+def toggle_planner_player_loan(clicks: list[int | None], plan_id: int, version: int):
+    if not clicks or not any(c and c > 0 for c in clicks):
+        return dash.no_update
+    trig = ctx.triggered_id
+    if not isinstance(trig, dict) or trig.get("type") != "planner-loan-toggle":
+        return dash.no_update
+    pid = str(trig["pid"])
+    db.toggle_squad_plan_item_loan(plan_id, pid)
     return version + 1
 
 
@@ -1805,6 +1824,11 @@ def render_main_view(
                 for i in items_list
                 if i.get("custom_pos")
             }
+            loan_map = {
+                str(i["player_id"]): bool(i.get("is_loaned"))
+                for i in items_list
+                if i.get("is_loaned")
+            }
             banner = render_club_header_banner(
                 club_df, planner_club, club_logo, standing_info, use_weighted, ranking_profile=ranking_profile
             )
@@ -1823,6 +1847,7 @@ def render_main_view(
                 standing_info=standing_info,
                 show_club_hero=False,
                 plan_pos_overrides=pos_overrides_map,
+                plan_loan_map=loan_map,
                 pitch_open=bool(pitch_open),
                 pitch_formation=pitch_formation or "4-3-3",
                 pitch_lineup=pitch_lineup,

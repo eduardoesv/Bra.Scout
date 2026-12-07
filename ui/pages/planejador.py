@@ -28,6 +28,11 @@ STATUS_OPTIONS_EXPIRING = [
     {"label": "Libera", "value": "Libera"},
 ]
 
+STATUS_OPTIONS_LOANED = [
+    {"label": "Compra", "value": "Compra"},
+    {"label": "Libera", "value": "Libera"},
+]
+
 STATUS_OPTIONS_TARGET = [
     {"label": "Alvo / Reforço", "value": "Alvo"},
     {"label": "Remover do Planejador", "value": "REMOVE"},
@@ -60,6 +65,7 @@ def render_planejador_view(
     standing_info: dict[str, Any] | None = None,
     show_club_hero: bool = True,
     plan_pos_overrides: dict[str, str] | None = None,
+    plan_loan_map: dict[str, bool] | None = None,
     pitch_open: bool = False,
     pitch_formation: str = "4-3-3",
     pitch_lineup: dict[str, list[str]] | None = None,
@@ -85,13 +91,19 @@ def render_planejador_view(
     external_alvo_pids = [pid for pid, st in plan_items.items() if st == "Alvo" and pid not in club_pids]
     external_df = all_scored_df[all_scored_df["player_id"].isin(external_alvo_pids)].copy()
 
-    # Junta elenco + alvos externos com status e posição customizada (Drag & Drop) resolvidos
+    # Junta elenco + alvos externos com status, empréstimo e posição customizada (Drag & Drop) resolvidos
     pos_overrides = plan_pos_overrides or {}
+    loan_map = plan_loan_map or {}
     rows_combined: list[dict[str, Any]] = []
     for _, r in club_df.iterrows():
         pid = str(r["player_id"])
         rec = r.to_dict()
-        rec["plan_status"] = plan_items.get(pid, "Fica")
+        is_loaned = bool(loan_map.get(pid, False))
+        st_val = plan_items.get(pid, "Compra" if is_loaned else "Fica")
+        if is_loaned and st_val not in ("Compra", "Libera"):
+            st_val = "Compra"
+        rec["plan_status"] = st_val
+        rec["is_loaned"] = is_loaned
         rec["effective_pos"] = pos_overrides.get(pid) or str(r["posicao"])
         rec["is_external"] = False
         rows_combined.append(rec)
@@ -99,19 +111,20 @@ def render_planejador_view(
         pid = str(r["player_id"])
         rec = r.to_dict()
         rec["plan_status"] = "Alvo"
+        rec["is_loaned"] = False
         rec["effective_pos"] = pos_overrides.get(pid) or str(r["posicao"])
         rec["is_external"] = True
         rows_combined.append(rec)
 
     squad_df = pd.DataFrame(rows_combined)
 
-    # Cálculos executivos (inclui 'Renova' junto com 'Fica' e 'Alvo' no elenco planejado)
-    fica_df = squad_df[squad_df["plan_status"].isin(["Fica", "Renova"])]
+    # Cálculos executivos (inclui 'Renova' e 'Compra' no elenco planejado)
+    fica_df = squad_df[squad_df["plan_status"].isin(["Fica", "Renova", "Compra"])]
     vende_df = squad_df[squad_df["plan_status"] == "Vende"]
     empresta_df = squad_df[squad_df["plan_status"] == "Empresta"]
     libera_df = squad_df[squad_df["plan_status"] == "Libera"]
-    alvo_df = squad_df[squad_df["plan_status"] == "Alvo"]
-    planned_df = squad_df[squad_df["plan_status"].isin(["Fica", "Renova", "Alvo"])]
+    alvo_df = squad_df[squad_df["plan_status"].isin(["Alvo", "Compra"])]
+    planned_df = squad_df[squad_df["plan_status"].isin(["Fica", "Renova", "Compra", "Alvo"])]
 
     receita_est = float(vende_df["valor_mercado_eur"].fillna(0).sum()) if not vende_df.empty else 0.0
     custo_est = float(alvo_df["valor_mercado_eur"].fillna(0).sum()) if not alvo_df.empty else 0.0
@@ -439,14 +452,22 @@ def render_planejador_view(
     pos_sections = []
     for pos_code, pos_cfg in positions_cfg.items():
         grp = squad_df[squad_df["effective_pos"] == pos_code].sort_values(score_col, ascending=False)
-        kept_count = int(grp["plan_status"].isin(["Fica", "Renova", "Alvo"]).sum()) if not grp.empty else 0
+        kept_count = int(grp["plan_status"].isin(["Fica", "Renova", "Compra", "Alvo"]).sum()) if not grp.empty else 0
         alert_txt = " ⚠ Carência" if kept_count == 0 else ""
 
         cards = []
         for idx_p, (_, p) in enumerate(grp.iterrows()):
             is_ext = bool(p["is_external"])
+            is_loaned = bool(p.get("is_loaned", False))
             exp_soon = is_contract_expiring_soon(p.get("fim_contrato"))
-            opts = STATUS_OPTIONS_TARGET if is_ext else (STATUS_OPTIONS_EXPIRING if exp_soon else STATUS_OPTIONS_SQUAD)
+            if is_ext:
+                opts = STATUS_OPTIONS_TARGET
+            elif is_loaned:
+                opts = STATUS_OPTIONS_LOANED
+            elif exp_soon:
+                opts = STATUS_OPTIONS_EXPIRING
+            else:
+                opts = STATUS_OPTIONS_SQUAD
             cards.append(render_eafc_planner_card(p, pos_code, idx_p, score_col, opts))
 
         # Cartinha em branco com '+' para adicionar jogador nesta posição

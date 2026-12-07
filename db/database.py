@@ -152,8 +152,10 @@ CREATE TABLE IF NOT EXISTS squad_plans (
 CREATE TABLE IF NOT EXISTS squad_plan_items (
     plan_id INTEGER NOT NULL,
     player_id TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('Fica', 'Renova', 'Vende', 'Empresta', 'Libera', 'Alvo')),
+    status TEXT NOT NULL CHECK (status IN ('Fica', 'Renova', 'Vende', 'Empresta', 'Libera', 'Compra', 'Alvo')),
     notes TEXT DEFAULT '',
+    custom_pos TEXT,
+    is_loaned INTEGER DEFAULT 0,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (plan_id, player_id),
     FOREIGN KEY (plan_id) REFERENCES squad_plans(id) ON DELETE CASCADE
@@ -294,28 +296,31 @@ class Database:
             sp_cols = {r["name"] for r in conn.execute("PRAGMA table_info(squad_plan_items)").fetchall()}
             if "custom_pos" not in sp_cols:
                 conn.execute("ALTER TABLE squad_plan_items ADD COLUMN custom_pos TEXT")
+            if "is_loaned" not in sp_cols:
+                conn.execute("ALTER TABLE squad_plan_items ADD COLUMN is_loaned INTEGER DEFAULT 0")
             pl_cols = {r["name"] for r in conn.execute("PRAGMA table_info(squad_plans)").fetchall()}
             if "lineup_json" not in pl_cols:
                 conn.execute("ALTER TABLE squad_plans ADD COLUMN lineup_json TEXT")
-            # Migra CHECK constraint de squad_plan_items para aceitar 'Renova' em bancos antigos
+            # Migra CHECK constraint de squad_plan_items para aceitar 'Renova' e 'Compra' em bancos antigos
             tbl_sql = conn.execute(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='squad_plan_items'"
             ).fetchone()
-            if tbl_sql and tbl_sql["sql"] and "'Renova'" not in tbl_sql["sql"]:
+            if tbl_sql and tbl_sql["sql"] and ("'Renova'" not in tbl_sql["sql"] or "'Compra'" not in tbl_sql["sql"]):
                 conn.executescript(
                     """
                     CREATE TABLE squad_plan_items_new (
                         plan_id INTEGER NOT NULL,
                         player_id TEXT NOT NULL,
-                        status TEXT NOT NULL CHECK (status IN ('Fica', 'Renova', 'Vende', 'Empresta', 'Libera', 'Alvo')),
+                        status TEXT NOT NULL CHECK (status IN ('Fica', 'Renova', 'Vende', 'Empresta', 'Libera', 'Compra', 'Alvo')),
                         notes TEXT DEFAULT '',
                         custom_pos TEXT,
+                        is_loaned INTEGER DEFAULT 0,
                         updated_at TEXT NOT NULL,
                         PRIMARY KEY (plan_id, player_id),
                         FOREIGN KEY (plan_id) REFERENCES squad_plans(id) ON DELETE CASCADE
                     );
-                    INSERT INTO squad_plan_items_new (plan_id, player_id, status, notes, custom_pos, updated_at)
-                    SELECT plan_id, player_id, status, notes, custom_pos, updated_at FROM squad_plan_items;
+                    INSERT INTO squad_plan_items_new (plan_id, player_id, status, notes, custom_pos, is_loaned, updated_at)
+                    SELECT plan_id, player_id, status, notes, custom_pos, COALESCE(is_loaned, 0), updated_at FROM squad_plan_items;
                     DROP TABLE squad_plan_items;
                     ALTER TABLE squad_plan_items_new RENAME TO squad_plan_items;
                     """
@@ -381,6 +386,14 @@ class Database:
             cur = conn.execute("PRAGMA table_info(player_seasons)")
             valid_cols = {row["name"] for row in cur.fetchall()}
 
+            preserve_if_null = {
+                "foto_url",
+                "valor_mercado_eur",
+                "fim_contrato",
+                "pe_dominante",
+                "altura_cm",
+                "birth_year",
+            }
             count = 0
             for rec in records:
                 clean = {k: v for k, v in rec.items() if k in valid_cols}
@@ -389,7 +402,11 @@ class Database:
                 cols = list(clean.keys())
                 placeholders = ", ".join(f":{c}" for c in cols)
                 updates = ", ".join(
-                    f"{c} = excluded.{c}"
+                    (
+                        f"{c} = COALESCE(excluded.{c}, player_seasons.{c})"
+                        if c in preserve_if_null
+                        else f"{c} = excluded.{c}"
+                    )
                     for c in cols
                     if c not in ("player_id", "temporada", "liga_id")
                 )
@@ -551,6 +568,33 @@ class Database:
                 """,
                 (plan_id, player_id, status, custom_pos, _now_iso()),
             )
+
+    def toggle_squad_plan_item_loan(self, plan_id: int, player_id: str) -> bool:
+        """Alterna o indicador de jogador emprestado (is_loaned) e ajusta o status para Compra/Fica."""
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT status, COALESCE(is_loaned, 0) AS is_loaned FROM squad_plan_items WHERE plan_id = ? AND player_id = ?",
+                (plan_id, player_id),
+            ).fetchone()
+            cur_loan = bool(existing["is_loaned"]) if existing else False
+            new_loan = not cur_loan
+            cur_status = str(existing["status"]) if existing else "Fica"
+            if new_loan:
+                new_status = cur_status if cur_status in ("Compra", "Libera") else "Compra"
+            else:
+                new_status = "Fica" if cur_status == "Compra" else cur_status
+            conn.execute(
+                """
+                INSERT INTO squad_plan_items (plan_id, player_id, status, notes, is_loaned, updated_at)
+                VALUES (?, ?, ?, '', ?, ?)
+                ON CONFLICT(plan_id, player_id) DO UPDATE SET
+                    status = excluded.status,
+                    is_loaned = excluded.is_loaned,
+                    updated_at = excluded.updated_at
+                """,
+                (plan_id, player_id, new_status, 1 if new_loan else 0, _now_iso()),
+            )
+            return new_loan
 
     def reset_squad_plan(self, plan_id: int) -> None:
         with self.connect() as conn:
