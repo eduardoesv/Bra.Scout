@@ -347,19 +347,7 @@ def render_eafc_planner_card(
                     "maxWidth": "148px",
                 },
             ),
-            html.Span(
-                player_link_btn(pid, pos_code, f"card_{pos_code}_{idx_p}", dark=True),
-                style={
-                    "display": "inline-flex",
-                    "alignItems": "center",
-                    "justifyContent": "center",
-                    "background": primary,
-                    "borderRadius": "5px",
-                    "padding": "1px 2px",
-                    "flexShrink": "0",
-                    "boxShadow": "0 1px 4px rgba(0,0,0,0.14)",
-                },
-            ),
+            player_link_btn(pid, pos_code, f"card_{pos_code}_{idx_p}"),
         ],
         style={
             "display": "flex",
